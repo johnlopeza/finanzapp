@@ -16,7 +16,7 @@
  Netlify Database (PostgreSQL)
 ```
 
-Todo vive en Netlify: no hay servicios externos que configurar aparte de la variable `JWT_SECRET`.
+Todo vive en Netlify: no hay servicios externos ni variables obligatorias que configurar.
 
 ## Módulos
 
@@ -54,7 +54,7 @@ users (id, email UNIQUE, password_hash, name, currency, monthly_savings_goal, cr
 ## Seguridad
 
 - Contraseñas con **scrypt** y sal aleatoria; comparación en tiempo constante.
-- **JWT HS256** firmado con `JWT_SECRET` (30 días). La API rechaza el arranque si el secreto falta o es corto.
+- **JWT HS256** (30 días) firmado con `JWT_SECRET`; si no está definido, se genera uno aleatorio y se persiste en Netlify Blobs.
 - Todas las consultas son parametrizadas y filtran por `user_id`; las pruebas verifican el aislamiento entre usuarios.
 - Validación estricta de entrada en el servidor (montos, fechas, enumeraciones, longitudes).
 - Cabeceras `X-Frame-Options`, `X-Content-Type-Options` y `Referrer-Policy` en `netlify.toml`.

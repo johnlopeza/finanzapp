@@ -45,7 +45,7 @@ E2E_BASE_URL=https://<sitio>.netlify.app npm run test:e2e   # contra producción
 ## Despliegue en Netlify
 
 1. Importa el repositorio en Netlify (**Add new project → Import an existing project → GitHub → finanzapp**). `netlify.toml` ya define el build (`npm run build`, publica `dist`) y la redirección SPA.
-2. En **Project configuration → Environment variables** crea `JWT_SECRET` con un valor aleatorio de al menos 32 caracteres (`openssl rand -base64 48`).
+2. (Opcional) Define `JWT_SECRET` (≥ 32 caracteres) en **Environment variables**. Si no existe, la función genera uno aleatorio la primera vez y lo guarda en Netlify Blobs.
 3. Despliega. Netlify crea la base de datos al detectar `@netlify/database` y aplica las migraciones antes de publicar.
 
 ## Estructura
