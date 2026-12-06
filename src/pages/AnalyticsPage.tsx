@@ -11,8 +11,8 @@ import { ErrorBox, Loading } from '../components/States'
 
 /** Analítica: distribución por categoría, gasto diario, tendencia de 6 meses e "fugas" de dinero. */
 export function AnalyticsPage() {
-  const { user, period } = useApp()
-  const cur = user!.currency
+  const { currency, period } = useApp()
+  const cur = currency
   const { data, error, loading } = useAsync(async () => {
     const months = Array.from({ length: 6 }, (_, i) => shiftMonth(period.year, period.month, i - 5))
     const summaries = await Promise.all(months.map((m) => api.summary(m.year, m.month)))

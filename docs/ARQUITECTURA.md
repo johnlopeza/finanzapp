@@ -27,6 +27,7 @@ Todo vive en Netlify: no hay servicios externos ni variables obligatorias que co
 | Gestión de gastos | `components/QuickAdd.tsx`, `components/ExpenseForm.tsx`, `pages/HistoryPage.tsx` | `GET/POST /api/expenses`, `PATCH/DELETE /api/expenses/:id`, `GET/POST/DELETE /api/incomes` |
 | Planificador de presupuestos | `pages/BudgetsPage.tsx` | `GET/PUT /api/budgets`, `DELETE /api/budgets/:id`, `POST /api/budgets/copy` |
 | Analítica | `pages/AnalyticsPage.tsx`, `components/charts.tsx` | `GET /api/summary` (6 meses) + `GET /api/expenses` |
+| Compartir | `components/SharingSection.tsx`, `components/LedgerSwitcher.tsx` | `GET/POST /api/shares`, `DELETE /api/shares/members/:id`, `DELETE /api/shares/shared/:id` |
 | Categorías | `pages/SettingsPage.tsx` | `GET/POST /api/categories`, `PATCH/DELETE /api/categories/:id` |
 
 La lógica de negocio (semáforo, presupuesto restante, ahorro, proyección, resumen mensual) está en `shared/finance.ts`: funciones puras, compartidas y probadas en aislamiento.
@@ -37,14 +38,19 @@ La lógica de negocio (semáforo, presupuesto restante, ahorro, proyección, res
 
 Flujo de registro de gasto: botón ＋ → hoja inferior → validación local (monto > 0, categoría) → `POST /api/expenses` → el servidor valida, comprueba que la categoría es del usuario y guarda → `refresh()` → dashboard, presupuestos y analítica se recalculan.
 
+## Finanzas compartidas
+
+Cada usuario es dueño de sus finanzas (su "libro"). Con `shares (owner_id, member_id)` el dueño da a otra persona acceso de lectura y edición. El cliente envía la cabecera `X-Ledger: <owner_id>` para trabajar sobre unas finanzas compartidas; el servidor comprueba el permiso en cada petición y, si es válido, ejecuta la operación sobre el libro del dueño. Sin la cabecera se usan las finanzas propias. `/me` y `/shares` siempre actúan sobre el propio usuario. Los gastos e ingresos guardan `created_by` para mostrar quién registró cada movimiento. Compartir no es recíproco: cada persona decide si comparte las suyas.
+
 ## Modelo de datos
 
 ```
 users (id, email UNIQUE, password_hash, name, currency, monthly_savings_goal, created_at)
   ├─< categories (id, user_id, name, icon, color, type 'fijo'|'variable')   UNIQUE(user_id, name)
-  │     ├─< expenses (id, user_id, category_id, amount > 0, date, description, payment_method, created_at)
+  │     ├─< expenses (id, user_id, category_id, amount > 0, date, description, payment_method, created_by, created_at)
   │     └─< budgets  (id, user_id, category_id, year, month 1–12, limit_amount ≥ 0)   UNIQUE(user_id, category_id, year, month)
-  └─< incomes (id, user_id, amount > 0, date, description, created_at)
+  ├─< incomes (id, user_id, amount > 0, date, description, created_by, created_at)
+  └─< shares (owner_id, member_id, created_at)   PK(owner_id, member_id)
 ```
 
 - Borrar un usuario borra todo en cascada. Una categoría con gastos no se puede borrar (`ON DELETE RESTRICT`), así no se pierde historial.

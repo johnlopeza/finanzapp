@@ -36,6 +36,8 @@ export interface Expense {
   description: string
   payment_method: PaymentMethod
   created_at: string
+  created_by?: string | null
+  created_by_name?: string | null
 }
 
 export interface Income {
@@ -44,6 +46,24 @@ export interface Income {
   date: string
   description: string
   created_at: string
+  created_by?: string | null
+  created_by_name?: string | null
+}
+
+/** Persona con la que compartes tus finanzas, o que comparte las suyas contigo. */
+export interface SharePerson {
+  id: string
+  name: string
+  email: string
+  currency: string
+  since: string
+}
+
+export interface SharesInfo {
+  /** Personas que pueden ver y editar MIS finanzas. */
+  members: SharePerson[]
+  /** Finanzas de otras personas a las que tengo acceso. */
+  sharedWithMe: SharePerson[]
 }
 
 export interface Budget {

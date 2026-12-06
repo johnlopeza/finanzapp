@@ -14,6 +14,7 @@ Aplicación web **mobile-first** de finanzas personales: registra tus gastos del
 | **Presupuestos** | Límite mensual por categoría con semáforo 🟢 < 80 % · 🟡 80–100 % · 🔴 > 100 %. Copiar presupuesto del mes anterior. |
 | **Historial** | Lista agrupada por día, filtrable por rango de fechas, categoría y texto. Editar y eliminar gastos. |
 | **Analítica** | Distribución por categoría, gasto diario, tendencia de 6 meses, fijos vs. variables, por método de pago y detección de "fugas" (categorías que crecen > 20 %, presupuestos excedidos, gastos hormiga). |
+| **Compartir** | Comparte tus finanzas con otra persona (por ejemplo tu pareja) por correo: puede ver y editar gastos, ingresos, presupuestos y categorías. Un selector arriba cambia entre tus finanzas y las compartidas, y cada movimiento muestra quién lo registró. Puedes quitar el acceso cuando quieras. |
 | **Ajustes** | Perfil, moneda base, meta de ahorro mensual y categorías personalizadas (icono, color, tipo fijo/variable). |
 
 ## Stack

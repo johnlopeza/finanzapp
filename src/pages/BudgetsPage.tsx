@@ -12,12 +12,12 @@ import { useToast } from '../components/Toast'
 
 /** Planificador: límites por categoría con semáforo verde/amarillo/rojo. */
 export function BudgetsPage() {
-  const { user, period, refresh } = useApp()
+  const { currency, period, refresh } = useApp()
   const toast = useToast()
   const { data: s, error, loading } = useAsync(() => api.summary(period.year, period.month), [period.year, period.month])
   const { data: budgets } = useAsync(() => api.budgets(period.year, period.month), [period.year, period.month])
   const [editing, setEditing] = useState<CategorySummary | null>(null)
-  const cur = user!.currency
+  const cur = currency
 
   async function copyPrevious() {
     const prev = shiftMonth(period.year, period.month, -1)

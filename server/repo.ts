@@ -1,5 +1,5 @@
 // Capa de acceso a datos (PostgreSQL). Todas las consultas filtran por user_id para aislar a cada usuario.
-import type { Budget, Category, Expense, Income, PaymentMethod, User } from '../shared/types'
+import type { Budget, Category, Expense, Income, PaymentMethod, SharePerson, SharesInfo, User } from '../shared/types'
 import { DEFAULT_CATEGORIES } from '../shared/finance'
 
 /** Interfaz mínima compatible con pg.Pool y con el Pool serverless de Neon/Netlify Database. */
@@ -26,10 +26,13 @@ const toCategory = (r: any): Category => ({ id: r.id, name: r.name, icon: r.icon
 const toExpense = (r: any): Expense => ({
   id: r.id, category_id: r.category_id, amount: num(r.amount), date: isoDate(r.date),
   description: r.description, payment_method: r.payment_method, created_at: isoTs(r.created_at),
+  created_by: r.created_by ?? null, created_by_name: r.created_by_name ?? null,
 })
 const toIncome = (r: any): Income => ({
   id: r.id, amount: num(r.amount), date: isoDate(r.date), description: r.description, created_at: isoTs(r.created_at),
+  created_by: r.created_by ?? null, created_by_name: r.created_by_name ?? null,
 })
+const toPerson = (r: any): SharePerson => ({ id: r.id, name: r.name, email: r.email, currency: r.currency, since: isoTs(r.since) })
 const toBudget = (r: any): Budget => ({
   id: r.id, category_id: r.category_id, year: Number(r.year), month: Number(r.month), limit_amount: num(r.limit_amount),
 })
@@ -110,21 +113,24 @@ export function createRepo(db: Queryable) {
     // ---------- Gastos ----------
     async listExpenses(userId: string, f: { from?: string; to?: string; categoryId?: string; q?: string } = {}): Promise<Expense[]> {
       const { rows } = await db.query(
-        `SELECT * FROM expenses WHERE user_id = $1
-           AND ($2::date IS NULL OR date >= $2::date)
-           AND ($3::date IS NULL OR date <= $3::date)
-           AND ($4::uuid IS NULL OR category_id = $4::uuid)
-           AND ($5::text IS NULL OR description ILIKE '%' || $5::text || '%')
-         ORDER BY date DESC, created_at DESC LIMIT 1000`,
+        `SELECT e.*, u.name AS created_by_name FROM expenses e LEFT JOIN users u ON u.id = e.created_by
+         WHERE e.user_id = $1
+           AND ($2::date IS NULL OR e.date >= $2::date)
+           AND ($3::date IS NULL OR e.date <= $3::date)
+           AND ($4::uuid IS NULL OR e.category_id = $4::uuid)
+           AND ($5::text IS NULL OR e.description ILIKE '%' || $5::text || '%')
+         ORDER BY e.date DESC, e.created_at DESC LIMIT 1000`,
         [userId, f.from ?? null, f.to ?? null, f.categoryId ?? null, f.q ?? null],
       )
       return rows.map(toExpense)
     },
-    async createExpense(userId: string, e: { category_id: string; amount: number; date: string; description: string; payment_method: PaymentMethod }): Promise<Expense> {
+    async createExpense(userId: string, e: { category_id: string; amount: number; date: string; description: string; payment_method: PaymentMethod; created_by?: string }): Promise<Expense> {
       const { rows } = await db.query(
-        `INSERT INTO expenses (user_id, category_id, amount, date, description, payment_method)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-        [userId, e.category_id, e.amount, e.date, e.description, e.payment_method],
+        `WITH ins AS (
+           INSERT INTO expenses (user_id, category_id, amount, date, description, payment_method, created_by)
+           VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *)
+         SELECT ins.*, u.name AS created_by_name FROM ins LEFT JOIN users u ON u.id = ins.created_by`,
+        [userId, e.category_id, e.amount, e.date, e.description, e.payment_method, e.created_by ?? null],
       )
       return toExpense(rows[0])
     },
@@ -146,16 +152,17 @@ export function createRepo(db: Queryable) {
     // ---------- Ingresos ----------
     async listIncomes(userId: string, f: { from?: string; to?: string } = {}): Promise<Income[]> {
       const { rows } = await db.query(
-        `SELECT * FROM incomes WHERE user_id = $1 AND ($2::date IS NULL OR date >= $2::date)
-           AND ($3::date IS NULL OR date <= $3::date) ORDER BY date DESC, created_at DESC`,
+        `SELECT i.*, u.name AS created_by_name FROM incomes i LEFT JOIN users u ON u.id = i.created_by
+         WHERE i.user_id = $1 AND ($2::date IS NULL OR i.date >= $2::date)
+           AND ($3::date IS NULL OR i.date <= $3::date) ORDER BY i.date DESC, i.created_at DESC`,
         [userId, f.from ?? null, f.to ?? null],
       )
       return rows.map(toIncome)
     },
-    async createIncome(userId: string, i: { amount: number; date: string; description: string }): Promise<Income> {
+    async createIncome(userId: string, i: { amount: number; date: string; description: string; created_by?: string }): Promise<Income> {
       const { rows } = await db.query(
-        `INSERT INTO incomes (user_id, amount, date, description) VALUES ($1, $2, $3, $4) RETURNING *`,
-        [userId, i.amount, i.date, i.description],
+        `INSERT INTO incomes (user_id, amount, date, description, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+        [userId, i.amount, i.date, i.description, i.created_by ?? null],
       )
       return toIncome(rows[0])
     },
@@ -192,6 +199,34 @@ export function createRepo(db: Queryable) {
         [userId, from.year, from.month, to.year, to.month],
       )
       return rows.length
+    },
+
+    // ---------- Compartir ----------
+    async listShares(userId: string): Promise<SharesInfo> {
+      const [members, shared] = await Promise.all([
+        db.query(`SELECT u.id, u.name, u.email, u.currency, s.created_at AS since FROM shares s JOIN users u ON u.id = s.member_id
+                  WHERE s.owner_id = $1 ORDER BY s.created_at`, [userId]),
+        db.query(`SELECT u.id, u.name, u.email, u.currency, s.created_at AS since FROM shares s JOIN users u ON u.id = s.owner_id
+                  WHERE s.member_id = $1 ORDER BY s.created_at`, [userId]),
+      ])
+      return { members: members.rows.map(toPerson), sharedWithMe: shared.rows.map(toPerson) }
+    },
+    /** Da acceso a `memberId` a las finanzas de `ownerId`. Devuelve false si ya existía. */
+    async addShare(ownerId: string, memberId: string): Promise<boolean> {
+      const { rows } = await db.query(
+        `INSERT INTO shares (owner_id, member_id) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING owner_id`,
+        [ownerId, memberId],
+      )
+      return rows.length > 0
+    },
+    async removeShare(ownerId: string, memberId: string): Promise<boolean> {
+      const { rows } = await db.query(`DELETE FROM shares WHERE owner_id = $1 AND member_id = $2 RETURNING owner_id`, [ownerId, memberId])
+      return rows.length > 0
+    },
+    async hasAccess(memberId: string, ownerId: string): Promise<boolean> {
+      if (memberId === ownerId) return true
+      const { rows } = await db.query(`SELECT 1 FROM shares WHERE owner_id = $1 AND member_id = $2`, [ownerId, memberId])
+      return rows.length > 0
     },
   }
 }

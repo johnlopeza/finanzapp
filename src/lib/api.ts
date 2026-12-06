@@ -1,5 +1,5 @@
 // Cliente HTTP de la API. Guarda el token JWT en localStorage y lo envía como Bearer.
-import type { Budget, Category, Expense, Income, MonthSummary, User } from '../../shared/types'
+import type { Budget, Category, Expense, Income, MonthSummary, SharesInfo, User } from '../../shared/types'
 
 const TOKEN_KEY = 'finanzapp.token'
 
@@ -7,6 +7,14 @@ export const tokenStore = {
   get: () => localStorage.getItem(TOKEN_KEY),
   set: (t: string) => localStorage.setItem(TOKEN_KEY, t),
   clear: () => localStorage.removeItem(TOKEN_KEY),
+}
+
+const LEDGER_KEY = 'finanzapp.ledger'
+
+/** Finanzas activas: null = las propias; un id = las de alguien que las compartió conmigo. */
+export const ledgerStore = {
+  get: () => localStorage.getItem(LEDGER_KEY),
+  set: (id: string | null) => (id ? localStorage.setItem(LEDGER_KEY, id) : localStorage.removeItem(LEDGER_KEY)),
 }
 
 export class ApiError extends Error {
@@ -18,12 +26,17 @@ export class ApiError extends Error {
 }
 
 let onUnauthorized: (() => void) | null = null
+let onForbiddenLedger: (() => void) | null = null
+export function setForbiddenLedgerHandler(fn: () => void) {
+  onForbiddenLedger = fn
+}
 export function setUnauthorizedHandler(fn: () => void) {
   onUnauthorized = fn
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const token = tokenStore.get()
+  const ledger = ledgerStore.get()
   let res: Response
   try {
     res = await fetch(`/api${path}`, {
@@ -31,6 +44,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       headers: {
         ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
         ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...(token && ledger ? { 'x-ledger': ledger } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     })
@@ -40,6 +54,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
     if (res.status === 401 && token) onUnauthorized?.()
+    if (res.status === 403 && ledger) onForbiddenLedger?.()
     throw new ApiError(res.status, data.error ?? 'Ocurrió un error inesperado')
   }
   return data as T
@@ -81,4 +96,9 @@ export const api = {
     request<{ copied: number }>('POST', '/budgets/copy', b),
 
   summary: (year: number, month: number) => request<MonthSummary>('GET', `/summary${qs({ year, month })}`),
+
+  shares: () => request<SharesInfo>('GET', '/shares'),
+  share: (email: string) => request<SharesInfo>('POST', '/shares', { email }),
+  removeMember: (id: string) => request<SharesInfo>('DELETE', `/shares/members/${id}`),
+  leaveShared: (id: string) => request<SharesInfo>('DELETE', `/shares/shared/${id}`),
 }

@@ -13,7 +13,7 @@ import { useToast } from '../components/Toast'
 
 /** Historial filtrable por fecha, categoría y texto; agrupado por día. */
 export function HistoryPage() {
-  const { user, period, categories, categoryById, refresh } = useApp()
+  const { user, currency, period, categories, categoryById, refresh } = useApp()
   const toast = useToast()
   const range = monthRange(period.year, period.month)
   const [from, setFrom] = useState('')
@@ -23,7 +23,7 @@ export function HistoryPage() {
   const [editing, setEditing] = useState<Expense | null>(null)
   const f = from || range.from, t = to || range.to
   const { data, error, loading } = useAsync(() => api.expenses({ from: f, to: t, category_id: categoryId || undefined, q: q || undefined }), [f, t, categoryId, q])
-  const cur = user!.currency
+  const cur = currency
 
   const groups = useMemo(() => {
     const m = new Map<string, Expense[]>()
@@ -65,7 +65,7 @@ export function HistoryPage() {
                   <span>{formatDate(date)}</span><span className="tabular-nums">{formatMoney(sum(items.map((e) => e.amount)), cur)}</span>
                 </div>
                 <div className="divide-y divide-black/5 py-1">
-                  {items.map((e) => <ExpenseRow key={e.id} expense={e} category={categoryById.get(e.category_id)} currency={cur} onClick={() => setEditing(e)} />)}
+                  {items.map((e) => <ExpenseRow key={e.id} expense={e} category={categoryById.get(e.category_id)} currency={cur} currentUserId={user!.id} onClick={() => setEditing(e)} />)}
                 </div>
               </section>
             ))}

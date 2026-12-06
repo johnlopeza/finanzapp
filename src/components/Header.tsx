@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { MonthSwitcher } from './MonthSwitcher'
+import { LedgerSwitcher } from './LedgerSwitcher'
 
 export function Header({ title, showMonth = true, right }: { title: string; showMonth?: boolean; right?: ReactNode }) {
   return (
@@ -14,6 +15,7 @@ export function Header({ title, showMonth = true, right }: { title: string; show
           )}
         </div>
       </div>
+      {showMonth && <LedgerSwitcher />}
     </header>
   )
 }

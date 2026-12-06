@@ -9,12 +9,13 @@ import { ProgressBar, StatusBadge } from '../components/StatusBadge'
 import { Loading, ErrorBox } from '../components/States'
 
 export function HomePage() {
-  const { user, period, categoryById, openQuickAdd } = useApp()
+  const { user, ledger, currency, period, categoryById, openQuickAdd } = useApp()
   const { data: s, error, loading } = useAsync(() => api.summary(period.year, period.month), [period.year, period.month])
-  const cur = user!.currency
+  const cur = currency
+  const title = ledger ? `Finanzas de ${ledger.name.split(' ')[0]}` : `Hola, ${user!.name.split(' ')[0]} 👋`
 
-  if (error) return <><Header title={`Hola, ${user!.name.split(' ')[0]}`} /><ErrorBox message={error} /></>
-  if (loading && !s) return <><Header title={`Hola, ${user!.name.split(' ')[0]}`} /><Loading /></>
+  if (error) return <><Header title={title} /><ErrorBox message={error} /></>
+  if (loading && !s) return <><Header title={title} /><Loading /></>
   if (!s) return null
 
   const fixed = s.byCategory.filter((c) => c.category.type === 'fijo').reduce((a, c) => a + c.spent, 0)
@@ -23,7 +24,7 @@ export function HomePage() {
 
   return (
     <>
-      <Header title={`Hola, ${user!.name.split(' ')[0]} 👋`} />
+      <Header title={title} />
       <div className="mx-auto max-w-3xl space-y-4 px-4 py-4">
         {/* Resumen del mes */}
         <section className="card overflow-hidden" aria-label="Resumen del mes">
@@ -94,7 +95,7 @@ export function HomePage() {
           </div>
           {s.recent.length ? (
             <div className="divide-y divide-black/5 py-1">
-              {s.recent.map((e) => <ExpenseRow key={e.id} expense={e} category={categoryById.get(e.category_id)} currency={cur} />)}
+              {s.recent.map((e) => <ExpenseRow key={e.id} expense={e} category={categoryById.get(e.category_id)} currency={cur} currentUserId={user!.id} />)}
             </div>
           ) : (
             <div className="p-6 text-center">

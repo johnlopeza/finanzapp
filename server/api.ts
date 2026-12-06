@@ -95,14 +95,23 @@ export function createApi(deps: ApiDeps) {
     }
   }
 
-  async function auth(req: Request): Promise<string> {
+  /**
+   * Autentica la petición. `actorId` es quien hace la petición; `ledgerId` es el dueño de las finanzas
+   * sobre las que actúa (el propio usuario, o alguien que las compartió con él vía cabecera X-Ledger).
+   */
+  async function auth(req: Request): Promise<{ actorId: string; ledgerId: string }> {
     const header = req.headers.get('authorization') ?? ''
     const token = header.startsWith('Bearer ') ? header.slice(7) : ''
-    const userId = token ? verifyToken(token, jwtSecret, now().getTime()) : null
-    if (!userId) throw new HttpError(401, 'Sesión inválida o expirada')
-    const user = await repo.getUser(userId)
+    const actorId = token ? verifyToken(token, jwtSecret, now().getTime()) : null
+    if (!actorId) throw new HttpError(401, 'Sesión inválida o expirada')
+    const user = await repo.getUser(actorId)
     if (!user) throw new HttpError(401, 'Sesión inválida o expirada')
-    return userId
+    const requested = req.headers.get('x-ledger')
+    if (!requested || requested === actorId) return { actorId, ledgerId: actorId }
+    if (!UUID_RE.test(requested) || !(await repo.hasAccess(actorId, requested))) {
+      throw new HttpError(403, 'No tienes acceso a esas finanzas')
+    }
+    return { actorId, ledgerId: requested }
   }
 
   async function route(req: Request): Promise<Response> {
@@ -142,7 +151,7 @@ export function createApi(deps: ApiDeps) {
     }
 
     // ---------- Privado ----------
-    const userId = await auth(req)
+    const { actorId: userId, ledgerId } = await auth(req)
 
     if (path === '/me') {
       if (m === 'GET') return json(await repo.getUser(userId))
@@ -157,11 +166,36 @@ export function createApi(deps: ApiDeps) {
       }
     }
 
-    if (seg[0] === 'categories') {
-      if (seg.length === 1 && m === 'GET') return json(await repo.listCategories(userId))
+    // ---------- Compartir finanzas ----------
+    if (seg[0] === 'shares') {
+      if (seg.length === 1 && m === 'GET') return json(await repo.listShares(userId))
       if (seg.length === 1 && m === 'POST') {
         const b = await body(req)
-        const cat = await repo.createCategory(userId, {
+        const email = str(b.email, 'email', { max: 254 })!.toLowerCase()
+        if (!EMAIL_RE.test(email)) throw new HttpError(400, 'Correo electrónico inválido')
+        const member = await repo.findUserByEmail(email)
+        if (!member) throw new HttpError(404, 'No existe una cuenta con ese correo. Pídele que se registre primero en FinanzApp.')
+        if (member.id === userId) throw new HttpError(400, 'No puedes compartir contigo mismo')
+        if (!(await repo.addShare(userId, member.id))) throw new HttpError(409, 'Ya compartes tus finanzas con esa persona')
+        return json((await repo.listShares(userId)), 201)
+      }
+      // DELETE /shares/members/:id → dejo de compartir mis finanzas con esa persona
+      if (seg.length === 3 && seg[1] === 'members' && m === 'DELETE') {
+        if (!(await repo.removeShare(userId, uuid(seg[2], 'id')))) throw new HttpError(404, 'No compartes tus finanzas con esa persona')
+        return json(await repo.listShares(userId))
+      }
+      // DELETE /shares/shared/:id → salgo de las finanzas que alguien compartió conmigo
+      if (seg.length === 3 && seg[1] === 'shared' && m === 'DELETE') {
+        if (!(await repo.removeShare(uuid(seg[2], 'id'), userId))) throw new HttpError(404, 'No tienes acceso a esas finanzas')
+        return json(await repo.listShares(userId))
+      }
+    }
+
+    if (seg[0] === 'categories') {
+      if (seg.length === 1 && m === 'GET') return json(await repo.listCategories(ledgerId))
+      if (seg.length === 1 && m === 'POST') {
+        const b = await body(req)
+        const cat = await repo.createCategory(ledgerId, {
           name: str(b.name, 'nombre', { min: 1, max: 40 })!,
           icon: str(b.icon ?? '💸', 'icono', { min: 1, max: 8 })!,
           color: COLOR_RE.test(String(b.color)) ? String(b.color) : '#257de0',
@@ -175,7 +209,7 @@ export function createApi(deps: ApiDeps) {
         if (m === 'PATCH') {
           const b = await body(req)
           if (b.color !== undefined && !COLOR_RE.test(String(b.color))) throw new HttpError(400, '"color" no es válido')
-          const cat = await repo.updateCategory(userId, id, {
+          const cat = await repo.updateCategory(ledgerId, id, {
             name: str(b.name, 'nombre', { min: 1, max: 40, optional: true }),
             icon: str(b.icon, 'icono', { min: 1, max: 8, optional: true }),
             color: b.color as string | undefined,
@@ -185,8 +219,8 @@ export function createApi(deps: ApiDeps) {
           return json(cat)
         }
         if (m === 'DELETE') {
-          if (await repo.categoryInUse(userId, id)) throw new HttpError(409, 'No puedes borrar una categoría con gastos registrados')
-          if (!(await repo.deleteCategory(userId, id))) throw new HttpError(404, 'Categoría no encontrada')
+          if (await repo.categoryInUse(ledgerId, id)) throw new HttpError(409, 'No puedes borrar una categoría con gastos registrados')
+          if (!(await repo.deleteCategory(ledgerId, id))) throw new HttpError(404, 'Categoría no encontrada')
           return json({ ok: true })
         }
       }
@@ -195,7 +229,7 @@ export function createApi(deps: ApiDeps) {
     if (seg[0] === 'expenses') {
       if (seg.length === 1 && m === 'GET') {
         const categoryId = q.get('category_id')
-        return json(await repo.listExpenses(userId, {
+        return json(await repo.listExpenses(ledgerId, {
           from: date(q.get('from'), 'from', true),
           to: date(q.get('to'), 'to', true),
           categoryId: categoryId ? uuid(categoryId, 'category_id') : undefined,
@@ -205,13 +239,14 @@ export function createApi(deps: ApiDeps) {
       if (seg.length === 1 && m === 'POST') {
         const b = await body(req)
         const categoryId = uuid(b.category_id, 'categoría')
-        if (!(await repo.ownsCategory(userId, categoryId))) throw new HttpError(400, 'Categoría no encontrada')
-        const expense = await repo.createExpense(userId, {
+        if (!(await repo.ownsCategory(ledgerId, categoryId))) throw new HttpError(400, 'Categoría no encontrada')
+        const expense = await repo.createExpense(ledgerId, {
           category_id: categoryId,
           amount: money(b.amount, 'monto')!,
           date: date(b.date, 'fecha', true) ?? localToday(now()),
           description: str(b.description ?? '', 'descripción', { max: 140 })!,
           payment_method: oneOf(b.payment_method ?? 'efectivo', PAYMENT, 'método de pago')!,
+          created_by: userId,
         })
         return json(expense, 201)
       }
@@ -222,9 +257,9 @@ export function createApi(deps: ApiDeps) {
           let categoryId: string | undefined
           if (b.category_id !== undefined) {
             categoryId = uuid(b.category_id, 'categoría')
-            if (!(await repo.ownsCategory(userId, categoryId))) throw new HttpError(400, 'Categoría no encontrada')
+            if (!(await repo.ownsCategory(ledgerId, categoryId))) throw new HttpError(400, 'Categoría no encontrada')
           }
-          const expense = await repo.updateExpense(userId, id, {
+          const expense = await repo.updateExpense(ledgerId, id, {
             category_id: categoryId,
             amount: money(b.amount, 'monto', { optional: true }),
             date: date(b.date, 'fecha', true),
@@ -235,7 +270,7 @@ export function createApi(deps: ApiDeps) {
           return json(expense)
         }
         if (m === 'DELETE') {
-          if (!(await repo.deleteExpense(userId, id))) throw new HttpError(404, 'Gasto no encontrado')
+          if (!(await repo.deleteExpense(ledgerId, id))) throw new HttpError(404, 'Gasto no encontrado')
           return json({ ok: true })
         }
       }
@@ -243,31 +278,32 @@ export function createApi(deps: ApiDeps) {
 
     if (seg[0] === 'incomes') {
       if (seg.length === 1 && m === 'GET') {
-        return json(await repo.listIncomes(userId, { from: date(q.get('from'), 'from', true), to: date(q.get('to'), 'to', true) }))
+        return json(await repo.listIncomes(ledgerId, { from: date(q.get('from'), 'from', true), to: date(q.get('to'), 'to', true) }))
       }
       if (seg.length === 1 && m === 'POST') {
         const b = await body(req)
-        return json(await repo.createIncome(userId, {
+        return json(await repo.createIncome(ledgerId, {
           amount: money(b.amount, 'monto')!,
           date: date(b.date, 'fecha', true) ?? localToday(now()),
           description: str(b.description ?? '', 'descripción', { max: 140 })!,
+          created_by: userId,
         }), 201)
       }
       if (seg.length === 2 && m === 'DELETE') {
-        if (!(await repo.deleteIncome(userId, uuid(seg[1], 'id')))) throw new HttpError(404, 'Ingreso no encontrado')
+        if (!(await repo.deleteIncome(ledgerId, uuid(seg[1], 'id')))) throw new HttpError(404, 'Ingreso no encontrado')
         return json({ ok: true })
       }
     }
 
     if (seg[0] === 'budgets') {
       if (seg.length === 1 && m === 'GET') {
-        return json(await repo.listBudgets(userId, int(q.get('year'), 'year', 2000, 2100), int(q.get('month'), 'month', 1, 12)))
+        return json(await repo.listBudgets(ledgerId, int(q.get('year'), 'year', 2000, 2100), int(q.get('month'), 'month', 1, 12)))
       }
       if (seg.length === 1 && m === 'PUT') {
         const b = await body(req)
         const categoryId = uuid(b.category_id, 'categoría')
-        if (!(await repo.ownsCategory(userId, categoryId))) throw new HttpError(400, 'Categoría no encontrada')
-        return json(await repo.upsertBudget(userId, {
+        if (!(await repo.ownsCategory(ledgerId, categoryId))) throw new HttpError(400, 'Categoría no encontrada')
+        return json(await repo.upsertBudget(ledgerId, {
           category_id: categoryId,
           year: int(String(b.year), 'año', 2000, 2100),
           month: int(String(b.month), 'mes', 1, 12),
@@ -277,14 +313,14 @@ export function createApi(deps: ApiDeps) {
       if (seg[1] === 'copy' && m === 'POST') {
         const b = await body(req)
         const copied = await repo.copyBudgets(
-          userId,
+          ledgerId,
           { year: int(String(b.from_year), 'año origen', 2000, 2100), month: int(String(b.from_month), 'mes origen', 1, 12) },
           { year: int(String(b.to_year), 'año destino', 2000, 2100), month: int(String(b.to_month), 'mes destino', 1, 12) },
         )
         return json({ copied })
       }
       if (seg.length === 2 && m === 'DELETE') {
-        if (!(await repo.deleteBudget(userId, uuid(seg[1], 'id')))) throw new HttpError(404, 'Presupuesto no encontrado')
+        if (!(await repo.deleteBudget(ledgerId, uuid(seg[1], 'id')))) throw new HttpError(404, 'Presupuesto no encontrado')
         return json({ ok: true })
       }
     }
@@ -294,11 +330,11 @@ export function createApi(deps: ApiDeps) {
       const month = int(q.get('month'), 'month', 1, 12)
       const range = monthRange(year, month)
       const [user, categories, expenses, incomes, budgets] = await Promise.all([
-        repo.getUser(userId),
-        repo.listCategories(userId),
-        repo.listExpenses(userId, range),
-        repo.listIncomes(userId, range),
-        repo.listBudgets(userId, year, month),
+        repo.getUser(ledgerId),
+        repo.listCategories(ledgerId),
+        repo.listExpenses(ledgerId, range),
+        repo.listIncomes(ledgerId, range),
+        repo.listBudgets(ledgerId, year, month),
       ])
       return json(buildMonthSummary({ year, month, categories, expenses, incomes, budgets, savingsGoal: user!.monthly_savings_goal }))
     }

@@ -6,13 +6,14 @@ import { api } from '../lib/api'
 import { parseAmount } from '../lib/format'
 import { Header } from '../components/Header'
 import { Sheet } from '../components/Sheet'
+import { SharingSection } from '../components/SharingSection'
 import { useToast } from '../components/Toast'
 
 const CURRENCIES = ['COP', 'USD', 'EUR', 'MXN', 'ARS', 'CLP', 'PEN']
 const ICONS = ['🏠', '🛒', '🚌', '💡', '🍔', '💊', '🎬', '💳', '📦', '🎓', '👕', '🐶', '✈️', '🎁', '📱', '⛽', '🏋️', '👶', '☕', '💼']
 
 export function SettingsPage() {
-  const { user, setUser, logout, categories, reloadCategories, refresh } = useApp()
+  const { user, ledger, setUser, logout, categories, reloadCategories, refresh } = useApp()
   const toast = useToast()
   const [name, setName] = useState(user!.name)
   const [currency, setCurrency] = useState(user!.currency)
@@ -46,9 +47,11 @@ export function SettingsPage() {
           <button className="btn-primary w-full">Guardar perfil</button>
         </form>
 
+        <SharingSection />
+
         <section className="card" aria-label="Categorías">
           <div className="flex items-center justify-between p-4">
-            <h2 className="font-bold">Categorías</h2>
+            <h2 className="font-bold">Categorías{ledger ? ` de ${ledger.name.split(" ")[0]}` : ""}</h2>
             <button className="text-sm font-semibold text-brand-700" onClick={() => setEditing('new')}>＋ Nueva</button>
           </div>
           <ul className="divide-y divide-black/5">
