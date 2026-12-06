@@ -1,0 +1,142 @@
+import { useState } from 'react'
+import type { CategorySummary } from '../../shared/types'
+import { shiftMonth } from '../../shared/finance'
+import { useApp, useAsync } from '../context/AppContext'
+import { api } from '../lib/api'
+import { formatMoney, monthName, parseAmount, pct } from '../lib/format'
+import { Header } from '../components/Header'
+import { ProgressBar, StatusBadge } from '../components/StatusBadge'
+import { Sheet } from '../components/Sheet'
+import { ErrorBox, Loading } from '../components/States'
+import { useToast } from '../components/Toast'
+
+/** Planificador: límites por categoría con semáforo verde/amarillo/rojo. */
+export function BudgetsPage() {
+  const { user, period, refresh } = useApp()
+  const toast = useToast()
+  const { data: s, error, loading } = useAsync(() => api.summary(period.year, period.month), [period.year, period.month])
+  const { data: budgets } = useAsync(() => api.budgets(period.year, period.month), [period.year, period.month])
+  const [editing, setEditing] = useState<CategorySummary | null>(null)
+  const cur = user!.currency
+
+  async function copyPrevious() {
+    const prev = shiftMonth(period.year, period.month, -1)
+    const { copied } = await api.copyBudgets({ from_year: prev.year, from_month: prev.month, to_year: period.year, to_month: period.month })
+    refresh()
+    toast(copied ? `Se copiaron ${copied} presupuestos de ${monthName(prev.month)}` : `No hay presupuestos nuevos para copiar de ${monthName(prev.month)}`)
+  }
+
+  const budgeted = s?.byCategory.filter((c) => c.limit !== null) ?? []
+  const unbudgeted = s?.byCategory.filter((c) => c.limit === null) ?? []
+
+  return (
+    <>
+      <Header title="Presupuesto" />
+      <div className="mx-auto max-w-3xl space-y-4 px-4 py-4">
+        {error && <ErrorBox message={error} />}
+        {loading && !s ? <Loading /> : s && (
+          <>
+            <section className="card p-4" aria-label="Total del presupuesto">
+              <div className="flex items-baseline justify-between">
+                <h2 className="font-bold">Presupuesto de {monthName(s.month)}</h2>
+                <span className="text-sm tabular-nums text-ink-2">{formatMoney(s.budgetTotal - s.budgetRemaining, cur)} / {formatMoney(s.budgetTotal, cur)}</span>
+              </div>
+              {s.budgetTotal > 0 ? (
+                <>
+                  <div className="my-3"><ProgressBar value={(s.budgetTotal - s.budgetRemaining) / s.budgetTotal} label="Presupuesto total consumido"
+                    status={s.budgetRemaining < 0 ? 'over' : (s.budgetTotal - s.budgetRemaining) / s.budgetTotal >= 0.8 ? 'warning' : 'ok'} /></div>
+                  <p className="text-sm text-ink-2">
+                    {s.budgetRemaining >= 0 ? <>Te quedan <b className="text-ink">{formatMoney(s.budgetRemaining, cur)}</b> por gastar.</>
+                      : <>Te pasaste por <b className="text-bad">{formatMoney(-s.budgetRemaining, cur)}</b>.</>}
+                  </p>
+                </>
+              ) : (
+                <p className="mt-2 text-sm text-ink-2">Aún no defines límites para este mes. Toca una categoría para asignarle uno.</p>
+              )}
+              <button className="btn-ghost mt-3 w-full text-sm" onClick={copyPrevious}>⧉ Copiar presupuesto del mes anterior</button>
+            </section>
+
+            <p className="flex flex-wrap gap-3 px-1 text-xs text-ink-2">
+              <StatusBadge status="ok" /> menos del 80 % <StatusBadge status="warning" /> 80–100 % <StatusBadge status="over" /> más del 100 %
+            </p>
+
+            {budgeted.length > 0 && (
+              <section className="card divide-y divide-black/5" aria-label="Categorías con presupuesto">
+                {budgeted.map((c) => (
+                  <button key={c.category.id} className="block w-full p-4 text-left hover:bg-black/[0.02]" onClick={() => setEditing(c)} data-testid="budget-row">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-2 font-semibold"><span className="text-xl" aria-hidden>{c.category.icon}</span>{c.category.name}</span>
+                      <StatusBadge status={c.status} />
+                    </div>
+                    <ProgressBar value={c.percent === Infinity ? 1 : c.percent ?? 0} status={c.status} label={`Consumo de ${c.category.name}`} />
+                    <div className="mt-1.5 flex justify-between text-xs tabular-nums text-ink-2">
+                      <span>{formatMoney(c.spent, cur)} de {formatMoney(c.limit!, cur)} ({pct(c.percent)})</span>
+                      <span className={c.remaining! < 0 ? 'font-semibold text-bad' : ''}>
+                        {c.remaining! >= 0 ? `Quedan ${formatMoney(c.remaining!, cur)}` : `Excedido ${formatMoney(-c.remaining!, cur)}`}
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </section>
+            )}
+
+            {unbudgeted.length > 0 && (
+              <section className="card" aria-label="Categorías sin presupuesto">
+                <h3 className="px-4 pt-4 text-sm font-semibold text-ink-2">Sin límite asignado</h3>
+                <div className="divide-y divide-black/5">
+                  {unbudgeted.map((c) => (
+                    <button key={c.category.id} className="flex w-full items-center justify-between p-4 text-left hover:bg-black/[0.02]" onClick={() => setEditing(c)}>
+                      <span className="flex items-center gap-2"><span className="text-xl" aria-hidden>{c.category.icon}</span>{c.category.name}
+                        <span className="text-xs text-ink-2">({c.category.type})</span></span>
+                      <span className="text-sm text-ink-2">{c.spent > 0 && `${formatMoney(c.spent, cur)} · `}<span className="font-semibold text-brand-700">Asignar</span></span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+          </>
+        )}
+      </div>
+      <Sheet open={!!editing} onClose={() => setEditing(null)} title={editing ? `${editing.category.icon} ${editing.category.name}` : ''}>
+        {editing && (
+          <BudgetForm key={editing.category.id} summary={editing} currency={cur}
+            onSave={async (limit) => {
+              await api.setBudget({ category_id: editing.category.id, year: period.year, month: period.month, limit_amount: limit })
+              setEditing(null); refresh(); toast('Presupuesto guardado')
+            }}
+            onRemove={editing.limit !== null ? async () => {
+              const b = budgets?.find((x) => x.category_id === editing.category.id)
+              if (b) await api.deleteBudget(b.id)
+              setEditing(null); refresh(); toast('Límite eliminado')
+            } : undefined} />
+        )}
+      </Sheet>
+    </>
+  )
+}
+
+function BudgetForm({ summary, currency, onSave, onRemove }: { summary: CategorySummary; currency: string; onSave: (n: number) => Promise<void>; onRemove?: () => Promise<void> }) {
+  const [value, setValue] = useState(summary.limit !== null ? String(summary.limit) : '')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  return (
+    <form className="space-y-4" onSubmit={async (e) => {
+      e.preventDefault()
+      const n = parseAmount(value)
+      if (!Number.isFinite(n) || n < 0) return setError('Escribe un monto válido')
+      setBusy(true)
+      try { await onSave(n) } catch (err) { setError((err as Error).message) } finally { setBusy(false) }
+    }}>
+      <p className="text-sm text-ink-2">Llevas <b className="text-ink">{formatMoney(summary.spent, currency)}</b> gastados en esta categoría este mes.</p>
+      <div>
+        <label htmlFor="limit" className="label">Límite mensual</label>
+        <input id="limit" className="input text-2xl font-bold" inputMode="decimal" autoFocus placeholder="0" value={value} onChange={(e) => setValue(e.target.value)} />
+      </div>
+      {error && <p role="alert" className="text-sm font-medium text-bad">{error}</p>}
+      <div className="flex gap-2">
+        {onRemove && <button type="button" className="btn-ghost text-bad" disabled={busy} onClick={onRemove}>Quitar límite</button>}
+        <button className="btn-primary flex-1" disabled={busy}>Guardar</button>
+      </div>
+    </form>
+  )
+}

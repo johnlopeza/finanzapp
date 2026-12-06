@@ -1,0 +1,35 @@
+@import "tailwindcss";
+
+@theme {
+  --color-brand-50: #ecfdf5;
+  --color-brand-100: #d1fae5;
+  --color-brand-500: #10b981;
+  --color-brand-600: #059669;
+  --color-brand-700: #047857;
+  --color-ink: #191919;
+  --color-ink-2: #5c5c5c;
+  --color-surface: #ffffff;
+  --color-canvas: #f4f5f7;
+  /* Semáforo (colores de estado reservados) */
+  --color-good: #0a7d32;
+  --color-warn: #b26b00;
+  --color-bad: #c62828;
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+html, body, #root { height: 100%; }
+body {
+  @apply bg-canvas text-ink antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+/* Evita el zoom automático de iOS en inputs (font-size >= 16px) */
+input, select, textarea { font-size: 16px; }
+
+@utility card { @apply bg-surface rounded-2xl shadow-sm ring-1 ring-black/5; }
+@utility btn { @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3 font-semibold transition active:scale-[0.98] disabled:opacity-50; }
+@utility btn-primary { @apply btn bg-brand-600 text-white hover:bg-brand-700; }
+@utility btn-ghost { @apply btn bg-black/5 text-ink hover:bg-black/10; }
+@utility input { @apply w-full rounded-xl border border-black/10 bg-white px-4 py-3 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100; }
+@utility label { @apply mb-1 block text-sm font-medium text-ink-2; }
+@utility chip { @apply inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-sm font-medium transition; }
+.safe-bottom { padding-bottom: max(env(safe-area-inset-bottom), 0px); }
