@@ -37,10 +37,8 @@ export function BudgetsPage() {
         {loading && !s ? <Loading /> : s && (
           <>
             <section className="card p-4" aria-label="Total del presupuesto">
-              <div className="flex items-baseline justify-between">
-                <h2 className="font-bold">Presupuesto de {monthName(s.month)}</h2>
-                <span className="text-sm tabular-nums text-ink-2">{formatMoney(s.budgetTotal - s.budgetRemaining, cur)} / {formatMoney(s.budgetTotal, cur)}</span>
-              </div>
+              <h2 className="font-bold">Presupuesto de {monthName(s.month)}</h2>
+              <p className="text-sm tabular-nums text-ink-2">{formatMoney(s.budgetTotal - s.budgetRemaining, cur)} gastados de {formatMoney(s.budgetTotal, cur)}</p>
               {s.budgetTotal > 0 ? (
                 <>
                   <div className="my-3"><ProgressBar value={(s.budgetTotal - s.budgetRemaining) / s.budgetTotal} label="Presupuesto total consumido"
@@ -56,9 +54,11 @@ export function BudgetsPage() {
               <button className="btn-ghost mt-3 w-full text-sm" onClick={copyPrevious}>⧉ Copiar presupuesto del mes anterior</button>
             </section>
 
-            <p className="flex flex-wrap gap-3 px-1 text-xs text-ink-2">
-              <StatusBadge status="ok" /> menos del 80 % <StatusBadge status="warning" /> 80–100 % <StatusBadge status="over" /> más del 100 %
-            </p>
+            <ul className="flex flex-wrap gap-x-4 gap-y-2 px-1 text-xs text-ink-2" aria-label="Leyenda del semáforo">
+              <li className="flex items-center gap-1.5"><StatusBadge status="ok" />&lt; 80 %</li>
+              <li className="flex items-center gap-1.5"><StatusBadge status="warning" />80–100 %</li>
+              <li className="flex items-center gap-1.5"><StatusBadge status="over" />&gt; 100 %</li>
+            </ul>
 
             {budgeted.length > 0 && (
               <section className="card divide-y divide-black/5" aria-label="Categorías con presupuesto">

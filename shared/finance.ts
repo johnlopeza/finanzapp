@@ -56,15 +56,16 @@ export function shiftMonth(year: number, month: number, delta: number): { year: 
 }
 
 /**
- * Proyección lineal del gasto al cierre del mes a partir de lo gastado hasta `today`.
- * Útil para avisar "a este ritmo terminarás gastando X".
+ * Proyección del gasto al cierre del mes. Los gastos fijos (arriendo, servicios) se cuentan una sola vez;
+ * solo los variables se extrapolan según el ritmo diario hasta `today`.
  */
-export function projectMonthEnd(spent: number, year: number, month: number, today: Date): number {
+export function projectMonthEnd(spent: number, year: number, month: number, today: Date, fixedSpent = 0): number {
   const total = daysInMonth(year, month)
   const isCurrent = today.getFullYear() === year && today.getMonth() + 1 === month
   if (!isCurrent) return spent
   const elapsed = Math.max(1, today.getDate())
-  return round2((spent / elapsed) * total)
+  const variable = Math.max(0, spent - fixedSpent)
+  return round2(fixedSpent + (variable / elapsed) * total)
 }
 
 export function buildMonthSummary(input: {

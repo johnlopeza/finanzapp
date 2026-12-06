@@ -49,6 +49,8 @@ describe('cálculos básicos', () => {
   it('proyecta el gasto al final del mes en curso', () => {
     expect(projectMonthEnd(100_000, 2026, 12, new Date(2026, 11, 10))).toBe(310_000)
     expect(projectMonthEnd(100_000, 2026, 11, new Date(2026, 11, 10))).toBe(100_000)
+    // Los fijos no se extrapolan: 1.4 M de arriendo + 100 k variables en 10 días → 1.4 M + 310 k
+    expect(projectMonthEnd(1_500_000, 2026, 12, new Date(2026, 11, 10), 1_400_000)).toBe(1_710_000)
   })
 })
 

@@ -17,7 +17,8 @@ export function HomePage() {
   if (loading && !s) return <><Header title={`Hola, ${user!.name.split(' ')[0]}`} /><Loading /></>
   if (!s) return null
 
-  const projected = projectMonthEnd(s.spent, s.year, s.month, new Date())
+  const fixed = s.byCategory.filter((c) => c.category.type === 'fijo').reduce((a, c) => a + c.spent, 0)
+  const projected = projectMonthEnd(s.spent, s.year, s.month, new Date(), fixed)
   const alerts = s.byCategory.filter((c) => c.status === 'over' || c.status === 'warning')
 
   return (
