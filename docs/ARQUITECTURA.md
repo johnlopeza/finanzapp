@@ -1,0 +1,64 @@
+# Arquitectura de FinanzApp
+
+## Vista general
+
+```
+ Navegador (SPA React, mobile-first)
+   │  fetch /api/*  (Authorization: Bearer <JWT>)
+   ▼
+ Netlify CDN ── /* → index.html (enrutamiento SPA)
+   │
+   ▼
+ Netlify Function  api  (path /api/*)
+   │  server/api.ts   router + validación + auth
+   │  server/repo.ts  SQL parametrizado, filtrado por user_id
+   ▼
+ Netlify Database (PostgreSQL)
+```
+
+Todo vive en Netlify: no hay servicios externos que configurar aparte de la variable `JWT_SECRET`.
+
+## Módulos
+
+| Módulo | Frontend | Backend |
+|---|---|---|
+| Auth | `pages/AuthPage.tsx`, `context/AppContext.tsx` | `POST /api/auth/register`, `POST /api/auth/login`, `GET/PATCH /api/me` (`server/auth.ts`) |
+| Dashboard | `pages/HomePage.tsx` | `GET /api/summary?year&month` |
+| Gestión de gastos | `components/QuickAdd.tsx`, `components/ExpenseForm.tsx`, `pages/HistoryPage.tsx` | `GET/POST /api/expenses`, `PATCH/DELETE /api/expenses/:id`, `GET/POST/DELETE /api/incomes` |
+| Planificador de presupuestos | `pages/BudgetsPage.tsx` | `GET/PUT /api/budgets`, `DELETE /api/budgets/:id`, `POST /api/budgets/copy` |
+| Analítica | `pages/AnalyticsPage.tsx`, `components/charts.tsx` | `GET /api/summary` (6 meses) + `GET /api/expenses` |
+| Categorías | `pages/SettingsPage.tsx` | `GET/POST /api/categories`, `PATCH/DELETE /api/categories/:id` |
+
+La lógica de negocio (semáforo, presupuesto restante, ahorro, proyección, resumen mensual) está en `shared/finance.ts`: funciones puras, compartidas y probadas en aislamiento.
+
+## Estado global y flujos
+
+`AppContext` guarda la sesión (usuario + token en `localStorage`), las categorías, el **mes seleccionado** y un contador `version`. Cada mutación llama `refresh()`, que incrementa `version`; el hook `useAsync` de cada pantalla depende de él y vuelve a cargar. Un 401 de la API cierra la sesión automáticamente.
+
+Flujo de registro de gasto: botón ＋ → hoja inferior → validación local (monto > 0, categoría) → `POST /api/expenses` → el servidor valida, comprueba que la categoría es del usuario y guarda → `refresh()` → dashboard, presupuestos y analítica se recalculan.
+
+## Modelo de datos
+
+```
+users (id, email UNIQUE, password_hash, name, currency, monthly_savings_goal, created_at)
+  ├─< categories (id, user_id, name, icon, color, type 'fijo'|'variable')   UNIQUE(user_id, name)
+  │     ├─< expenses (id, user_id, category_id, amount > 0, date, description, payment_method, created_at)
+  │     └─< budgets  (id, user_id, category_id, year, month 1–12, limit_amount ≥ 0)   UNIQUE(user_id, category_id, year, month)
+  └─< incomes (id, user_id, amount > 0, date, description, created_at)
+```
+
+- Borrar un usuario borra todo en cascada. Una categoría con gastos no se puede borrar (`ON DELETE RESTRICT`), así no se pierde historial.
+- Índices en `(user_id, date)` para el historial y los resúmenes.
+- Montos en `NUMERIC(14,2)` (sin errores de coma flotante en la base).
+
+## Seguridad
+
+- Contraseñas con **scrypt** y sal aleatoria; comparación en tiempo constante.
+- **JWT HS256** firmado con `JWT_SECRET` (30 días). La API rechaza el arranque si el secreto falta o es corto.
+- Todas las consultas son parametrizadas y filtran por `user_id`; las pruebas verifican el aislamiento entre usuarios.
+- Validación estricta de entrada en el servidor (montos, fechas, enumeraciones, longitudes).
+- Cabeceras `X-Frame-Options`, `X-Content-Type-Options` y `Referrer-Policy` en `netlify.toml`.
+
+## Diseño UI/UX (mobile-first)
+
+Basado en patrones habituales de apps de presupuesto: captura en menos de 3 toques, el número clave arriba, semáforo con icono + texto (nunca solo color), navegación inferior con acción central, objetivos táctiles ≥ 44 px, inputs a 16 px para evitar el zoom de iOS y `safe-area-inset` para teléfonos con muesca. En escritorio la navegación pasa a una barra lateral.

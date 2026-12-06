@@ -1,0 +1,60 @@
+# 💰 FinanzApp
+
+Aplicación web **mobile-first** de finanzas personales: registra tus gastos del mes en segundos, organízalos por categorías, define presupuestos con alertas tipo semáforo y sigue el progreso de tu meta de ahorro.
+
+## Funcionalidades
+
+| Módulo | Qué hace |
+|---|---|
+| **Autenticación** | Registro e inicio de sesión con correo y contraseña (scrypt + JWT). Cada usuario solo ve sus datos. |
+| **Dashboard** | Ingresos vs. gastos vs. presupuesto disponible del mes, proyección de gasto a fin de mes, meta de ahorro con barra de progreso, alertas y últimos movimientos. |
+| **Registro rápido** | Botón ＋ central siempre visible. Teclado numérico, categorías con iconos, fecha de hoy por defecto, método de pago con un toque. También ingresos. |
+| **Presupuestos** | Límite mensual por categoría con semáforo 🟢 < 80 % · 🟡 80–100 % · 🔴 > 100 %. Copiar presupuesto del mes anterior. |
+| **Historial** | Lista agrupada por día, filtrable por rango de fechas, categoría y texto. Editar y eliminar gastos. |
+| **Analítica** | Distribución por categoría, gasto diario, tendencia de 6 meses, fijos vs. variables, por método de pago y detección de "fugas" (categorías que crecen > 20 %, presupuestos excedidos, gastos hormiga). |
+| **Ajustes** | Perfil, moneda base, meta de ahorro mensual y categorías personalizadas (icono, color, tipo fijo/variable). |
+
+## Stack
+
+- **Frontend:** Vite 8 + React 19 + TypeScript + Tailwind CSS 4 + React Router 7 (SPA).
+- **Backend:** una Netlify Function (`netlify/functions/api.ts`) que expone la API REST en `/api/*`.
+- **Base de datos:** [Netlify Database](https://docs.netlify.com/build/data-and-storage/netlify-database/) (PostgreSQL gestionado). Las migraciones de `netlify/database/migrations/` se aplican automáticamente en cada deploy.
+- **Pruebas:** Vitest (unitarias, componentes y API contra PostgreSQL real) + Playwright (E2E en móvil y escritorio).
+
+Detalles en [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).
+
+## Desarrollo local
+
+Requisitos: Node ≥ 20.12 y un PostgreSQL local.
+
+```bash
+npm install
+cp .env.example .env            # ajusta DATABASE_URL y JWT_SECRET
+export $(grep -v '^#' .env | xargs)
+npm run dev                     # http://localhost:5173 (la API /api/* corre dentro de Vite y aplica las migraciones)
+```
+
+## Pruebas
+
+```bash
+npm test                        # unitarias + componentes + integración de la API (usa TEST_DATABASE_URL)
+npm run test:e2e                # Playwright contra http://localhost:5173 (móvil Pixel 7 y escritorio)
+E2E_BASE_URL=https://<sitio>.netlify.app npm run test:e2e   # contra producción
+```
+
+## Despliegue en Netlify
+
+1. Importa el repositorio en Netlify (**Add new project → Import an existing project → GitHub → finanzapp**). `netlify.toml` ya define el build (`npm run build`, publica `dist`) y la redirección SPA.
+2. En **Project configuration → Environment variables** crea `JWT_SECRET` con un valor aleatorio de al menos 32 caracteres (`openssl rand -base64 48`).
+3. Despliega. Netlify crea la base de datos al detectar `@netlify/database` y aplica las migraciones antes de publicar.
+
+## Estructura
+
+```
+netlify/functions/api.ts        Función serverless (adaptador)
+netlify/database/migrations/    Esquema SQL versionado
+server/                         API: router, validación, auth y acceso a datos
+shared/                         Tipos y lógica financiera pura (cliente y servidor)
+src/                            SPA React (pages, components, context, lib)
+tests/                          Vitest (unitarias/integración) y tests/e2e (Playwright)
+```
