@@ -42,14 +42,21 @@ Flujo de registro de gasto: botón ＋ → hoja inferior → validación local (
 
 Cada usuario es dueño de sus finanzas (su "libro"). Con `shares (owner_id, member_id)` el dueño da a otra persona acceso de lectura y edición. El cliente envía la cabecera `X-Ledger: <owner_id>` para trabajar sobre unas finanzas compartidas; el servidor comprueba el permiso en cada petición y, si es válido, ejecuta la operación sobre el libro del dueño. Sin la cabecera se usan las finanzas propias. `/me` y `/shares` siempre actúan sobre el propio usuario. Los gastos e ingresos guardan `created_by` para mostrar quién registró cada movimiento. Compartir no es recíproco: cada persona decide si comparte las suyas.
 
+## Importación y empezar de cero
+
+- **Extractos PDF**: el PDF se lee en el navegador con pdf.js (no se sube el archivo); `shared/statement.ts` reconstruye las líneas por posición y extrae fecha, monto, signo, documento, descripción y oficina. `shared/categorize.ts` sugiere categoría y método de pago por palabras clave. Las transferencias entre cuentas propias vienen desmarcadas.
+- **Hojas de cálculo**: `shared/sheet.ts` detecta encabezados, columnas de texto (categoría/descripción) y columnas numéricas; sugiere la última columna con datos suficientes. Los enlaces de Google se descargan en el servidor (`GET /api/import/sheet`, solo hosts de Google, máx. 10 MB) porque el navegador no puede por CORS; el archivo debe estar compartido como "Cualquier persona con el enlace".
+- **`POST /api/import`** inserta en bloque (máx. 3000 filas) validando cada fila y que las categorías sean del libro activo. `import_ref` + índice único parcial `(user_id, import_ref)` evita duplicados al reimportar; los presupuestos se actualizan (upsert).
+- **`POST /api/reset`** (`confirm: "BORRAR"`) borra gastos, ingresos y presupuestos del propio usuario; con `reset_categories` recrea las categorías por defecto. No se permite sobre finanzas compartidas.
+
 ## Modelo de datos
 
 ```
 users (id, email UNIQUE, password_hash, name, currency, monthly_savings_goal, created_at)
   ├─< categories (id, user_id, name, icon, color, type 'fijo'|'variable')   UNIQUE(user_id, name)
-  │     ├─< expenses (id, user_id, category_id, amount > 0, date, description, payment_method, created_by, created_at)
+  │     ├─< expenses (id, user_id, category_id, amount > 0, date, description, payment_method, created_by, import_ref, created_at)
   │     └─< budgets  (id, user_id, category_id, year, month 1–12, limit_amount ≥ 0)   UNIQUE(user_id, category_id, year, month)
-  ├─< incomes (id, user_id, amount > 0, date, description, created_by, created_at)
+  ├─< incomes (id, user_id, amount > 0, date, description, created_by, import_ref, created_at)
   └─< shares (owner_id, member_id, created_at)   PK(owner_id, member_id)
 ```
 

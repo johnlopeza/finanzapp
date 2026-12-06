@@ -10,6 +10,7 @@ import { HistoryPage } from './pages/HistoryPage'
 import { BudgetsPage } from './pages/BudgetsPage'
 import { AnalyticsPage } from './pages/AnalyticsPage'
 import { SettingsPage } from './pages/SettingsPage'
+import { ImportPage } from './pages/ImportPage'
 
 function PrivateLayout() {
   const { user, loading } = useApp()
@@ -41,6 +42,7 @@ export function AppRoutes() {
         <Route path="/presupuestos" element={<BudgetsPage />} />
         <Route path="/analitica" element={<AnalyticsPage />} />
         <Route path="/ajustes" element={<SettingsPage />} />
+        <Route path="/importar" element={<ImportPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

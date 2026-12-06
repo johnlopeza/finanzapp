@@ -38,6 +38,18 @@ const toBudget = (r: any): Budget => ({
 })
 
 export function createRepo(db: Queryable) {
+  /** Crea las categorías por defecto de un usuario (en orden: las más usadas primero). */
+  async function insertDefaultCategories(userId: string) {
+    const values: unknown[] = []
+    const tuples = DEFAULT_CATEGORIES.map((c, i) => {
+      values.push(userId, c.name, c.icon, c.color, c.type, i)
+      const b = i * 6
+      // created_at escalonado para conservar el orden por defecto
+      return `($${b + 1}, $${b + 2}, $${b + 3}, $${b + 4}, $${b + 5}, NOW() + make_interval(secs => $${b + 6}::int))`
+    })
+    await db.query(`INSERT INTO categories (user_id, name, icon, color, type, created_at) VALUES ${tuples.join(', ')}`, values)
+  }
+
   return {
     // ---------- Usuarios ----------
     async createUser(u: { email: string; passwordHash: string; name: string; currency: string }): Promise<User | null> {
@@ -48,15 +60,7 @@ export function createRepo(db: Queryable) {
       )
       if (!rows[0]) return null
       const user = toUser(rows[0])
-      // Categorías por defecto
-      const values: unknown[] = []
-      const tuples = DEFAULT_CATEGORIES.map((c, i) => {
-        values.push(user.id, c.name, c.icon, c.color, c.type, i)
-        const b = i * 6
-        // created_at escalonado para conservar el orden por defecto (más usadas primero)
-        return `($${b + 1}, $${b + 2}, $${b + 3}, $${b + 4}, $${b + 5}, NOW() + make_interval(secs => $${b + 6}::int))`
-      })
-      await db.query(`INSERT INTO categories (user_id, name, icon, color, type, created_at) VALUES ${tuples.join(', ')}`, values)
+      await insertDefaultCategories(user.id)
       return user
     },
     async findUserByEmail(email: string): Promise<(User & { password_hash: string }) | null> {
@@ -199,6 +203,66 @@ export function createRepo(db: Queryable) {
         [userId, from.year, from.month, to.year, to.month],
       )
       return rows.length
+    },
+
+    // ---------- Importación masiva ----------
+    /** Inserta gastos en bloque. Los que tengan un import_ref ya existente se omiten. Devuelve cuántos se insertaron. */
+    async bulkInsertExpenses(userId: string, createdBy: string, rows: { category_id: string; amount: number; date: string; description: string; payment_method: PaymentMethod; import_ref: string | null }[]): Promise<number> {
+      if (!rows.length) return 0
+      const { rows: out } = await db.query(
+        `INSERT INTO expenses (user_id, created_by, category_id, amount, date, description, payment_method, import_ref)
+         SELECT $1, $2, t.category_id, t.amount, t.date, t.description, t.payment_method, t.import_ref
+         FROM unnest($3::uuid[], $4::numeric[], $5::date[], $6::text[], $7::text[], $8::text[])
+           AS t(category_id, amount, date, description, payment_method, import_ref)
+         ON CONFLICT (user_id, import_ref) WHERE import_ref IS NOT NULL DO NOTHING
+         RETURNING id`,
+        [userId, createdBy, rows.map((r) => r.category_id), rows.map((r) => r.amount), rows.map((r) => r.date),
+          rows.map((r) => r.description), rows.map((r) => r.payment_method), rows.map((r) => r.import_ref)],
+      )
+      return out.length
+    },
+    async bulkInsertIncomes(userId: string, createdBy: string, rows: { amount: number; date: string; description: string; import_ref: string | null }[]): Promise<number> {
+      if (!rows.length) return 0
+      const { rows: out } = await db.query(
+        `INSERT INTO incomes (user_id, created_by, amount, date, description, import_ref)
+         SELECT $1, $2, t.amount, t.date, t.description, t.import_ref
+         FROM unnest($3::numeric[], $4::date[], $5::text[], $6::text[]) AS t(amount, date, description, import_ref)
+         ON CONFLICT (user_id, import_ref) WHERE import_ref IS NOT NULL DO NOTHING
+         RETURNING id`,
+        [userId, createdBy, rows.map((r) => r.amount), rows.map((r) => r.date), rows.map((r) => r.description), rows.map((r) => r.import_ref)],
+      )
+      return out.length
+    },
+    async bulkUpsertBudgets(userId: string, rows: Omit<Budget, 'id'>[]): Promise<number> {
+      if (!rows.length) return 0
+      const { rows: out } = await db.query(
+        `INSERT INTO budgets (user_id, category_id, year, month, limit_amount)
+         SELECT $1, t.category_id, t.year, t.month, t.limit_amount
+         FROM unnest($2::uuid[], $3::int[], $4::int[], $5::numeric[]) AS t(category_id, year, month, limit_amount)
+         ON CONFLICT (user_id, category_id, year, month) DO UPDATE SET limit_amount = EXCLUDED.limit_amount
+         RETURNING id`,
+        [userId, rows.map((r) => r.category_id), rows.map((r) => r.year), rows.map((r) => r.month), rows.map((r) => r.limit_amount)],
+      )
+      return out.length
+    },
+    async categoryIds(userId: string): Promise<Set<string>> {
+      const { rows } = await db.query(`SELECT id FROM categories WHERE user_id = $1`, [userId])
+      return new Set(rows.map((r) => r.id as string))
+    },
+
+    /**
+     * Empieza de cero: borra gastos, ingresos y presupuestos del usuario. Si resetCategories,
+     * también borra sus categorías y vuelve a crear las de por defecto. El perfil y lo compartido se conservan.
+     */
+    async resetData(userId: string, resetCategories: boolean): Promise<{ expenses: number; incomes: number; budgets: number }> {
+      const e = await db.query(`DELETE FROM expenses WHERE user_id = $1 RETURNING id`, [userId])
+      const i = await db.query(`DELETE FROM incomes WHERE user_id = $1 RETURNING id`, [userId])
+      const b = await db.query(`DELETE FROM budgets WHERE user_id = $1 RETURNING id`, [userId])
+      if (resetCategories) {
+        await db.query(`DELETE FROM categories WHERE user_id = $1`, [userId])
+        await insertDefaultCategories(userId)
+      }
+      return { expenses: e.rows.length, incomes: i.rows.length, budgets: b.rows.length }
     },
 
     // ---------- Compartir ----------

@@ -77,6 +77,48 @@ function int(v: string | null, field: string, min: number, max: number): number 
   return n
 }
 
+const MAX_IMPORT = 3000
+const MAX_SHEET_BYTES = 10 * 1024 * 1024
+
+/** Extrae el id de archivo de un enlace de Google Sheets / Drive. */
+export function googleFileId(url: string): string | null {
+  let u: URL
+  try {
+    u = new URL(url.trim())
+  } catch {
+    return null
+  }
+  if (u.protocol !== 'https:' || !['docs.google.com', 'drive.google.com'].includes(u.hostname)) return null
+  const m = u.pathname.match(/\/d\/([A-Za-z0-9_-]{10,})/) ?? (u.searchParams.get('id')?.match(/^([A-Za-z0-9_-]{10,})$/) ?? null)
+  return m ? m[1] : null
+}
+
+async function downloadGoogleSheet(id: string): Promise<ArrayBuffer> {
+  // Hoja nativa de Google → exportar a xlsx; archivo .xlsx subido a Drive → descarga directa.
+  const candidates = [
+    `https://docs.google.com/spreadsheets/d/${id}/export?format=xlsx`,
+    `https://drive.google.com/uc?export=download&id=${id}`,
+  ]
+  for (const url of candidates) {
+    let res: Response
+    try {
+      res = await fetch(url, { redirect: 'follow' })
+    } catch {
+      continue
+    }
+    const finalHost = new URL(res.url).hostname
+    if (!finalHost.endsWith('google.com') && !finalHost.endsWith('googleusercontent.com')) continue
+    const type = res.headers.get('content-type') ?? ''
+    if (!res.ok || type.includes('text/html')) continue
+    const buf = await res.arrayBuffer()
+    if (buf.byteLength > MAX_SHEET_BYTES) throw new HttpError(413, 'El archivo es demasiado grande (máx. 10 MB)')
+    // Un .xlsx es un ZIP: empieza por "PK"
+    const head = new Uint8Array(buf.slice(0, 2))
+    if (head[0] === 0x50 && head[1] === 0x4b) return buf
+  }
+  throw new HttpError(422, 'No pude descargar el archivo. Compártelo como "Cualquier persona con el enlace" o descárgalo como .xlsx y súbelo.')
+}
+
 function localToday(now: Date) {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 }
@@ -323,6 +365,69 @@ export function createApi(deps: ApiDeps) {
         if (!(await repo.deleteBudget(ledgerId, uuid(seg[1], 'id')))) throw new HttpError(404, 'Presupuesto no encontrado')
         return json({ ok: true })
       }
+    }
+
+    // ---------- Importación (extractos y hojas de cálculo) ----------
+    if (path === '/import' && m === 'POST') {
+      const b = await body(req)
+      const expensesIn = Array.isArray(b.expenses) ? b.expenses : []
+      const incomesIn = Array.isArray(b.incomes) ? b.incomes : []
+      const budgetsIn = Array.isArray(b.budgets) ? b.budgets : []
+      if (expensesIn.length + incomesIn.length + budgetsIn.length === 0) throw new HttpError(400, 'No hay nada para importar')
+      if (expensesIn.length + incomesIn.length + budgetsIn.length > MAX_IMPORT) throw new HttpError(400, `Máximo ${MAX_IMPORT} registros por importación`)
+      const owned = await repo.categoryIds(ledgerId)
+      const cat = (v: unknown, i: number) => {
+        const id = uuid(v, `categoría (fila ${i + 1})`)
+        if (!owned.has(id)) throw new HttpError(400, `Categoría no encontrada (fila ${i + 1})`)
+        return id
+      }
+      const ref = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 200) : null)
+      const expenses = expensesIn.map((e: any, i: number) => ({
+        category_id: cat(e?.category_id, i),
+        amount: money(e?.amount, `monto (fila ${i + 1})`)!,
+        date: date(e?.date, `fecha (fila ${i + 1})`)!,
+        description: str(e?.description ?? '', 'descripción', { max: 140 })!,
+        payment_method: oneOf(e?.payment_method ?? 'otro', PAYMENT, 'método de pago')!,
+        import_ref: ref(e?.import_ref),
+      }))
+      const incomes = incomesIn.map((e: any, i: number) => ({
+        amount: money(e?.amount, `monto (fila ${i + 1})`)!,
+        date: date(e?.date, `fecha (fila ${i + 1})`)!,
+        description: str(e?.description ?? '', 'descripción', { max: 140 })!,
+        import_ref: ref(e?.import_ref),
+      }))
+      const budgets = budgetsIn.map((e: any, i: number) => ({
+        category_id: cat(e?.category_id, i),
+        year: int(String(e?.year), 'año', 2000, 2100),
+        month: int(String(e?.month), 'mes', 1, 12),
+        limit_amount: money(e?.limit_amount, `límite (fila ${i + 1})`, { allowZero: true })!,
+      }))
+      const [ei, ii, bi] = [
+        await repo.bulkInsertExpenses(ledgerId, userId, expenses),
+        await repo.bulkInsertIncomes(ledgerId, userId, incomes),
+        await repo.bulkUpsertBudgets(ledgerId, budgets),
+      ]
+      return json({
+        expenses: { inserted: ei, skipped: expenses.length - ei },
+        incomes: { inserted: ii, skipped: incomes.length - ii },
+        budgets: { saved: bi },
+      })
+    }
+
+    // Descarga un Google Sheet / Excel de Drive compartido por enlace (el navegador no puede por CORS).
+    if (path === '/import/sheet' && m === 'GET') {
+      const id = googleFileId(q.get('url') ?? '')
+      if (!id) throw new HttpError(400, 'Pega un enlace de Google Sheets o Google Drive')
+      const bytes = await downloadGoogleSheet(id)
+      return new Response(bytes, { headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } })
+    }
+
+    // Empezar de cero: solo sobre las finanzas propias.
+    if (path === '/reset' && m === 'POST') {
+      if (ledgerId !== userId) throw new HttpError(403, 'Solo puedes borrar tus propias finanzas')
+      const b = await body(req)
+      if (b.confirm !== 'BORRAR') throw new HttpError(400, 'Escribe BORRAR para confirmar')
+      return json(await repo.resetData(userId, b.reset_categories === true))
     }
 
     if (path === '/summary' && m === 'GET') {

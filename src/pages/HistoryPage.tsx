@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { useMemo, useState } from 'react'
 import type { Expense } from '../../shared/types'
 import { monthRange, sum } from '../../shared/finance'
@@ -33,7 +34,7 @@ export function HistoryPage() {
 
   return (
     <>
-      <Header title="Movimientos" />
+      <Header title="Movimientos" right={<><Link to="/importar" className="rounded-full p-2 text-xl hover:bg-black/5" aria-label="Importar">📥</Link><Link to="/ajustes" className="rounded-full p-2 text-xl hover:bg-black/5" aria-label="Ajustes">⚙️</Link></>} />
       <div className="mx-auto max-w-3xl space-y-3 px-4 py-4">
         <section className="card space-y-3 p-4" aria-label="Filtros">
           <input className="input" type="search" placeholder="🔍 Buscar por descripción" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar" />

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import type { Category, CategoryType } from '../../shared/types'
 import { CATEGORY_COLORS } from '../../shared/finance'
 import { useApp } from '../context/AppContext'
@@ -67,6 +68,14 @@ export function SettingsPage() {
           </ul>
         </section>
 
+        <section className="card space-y-2 p-4" aria-label="Importar datos">
+          <h2 className="font-bold">Importar datos</h2>
+          <p className="text-sm text-ink-2">Carga movimientos desde un extracto bancario (PDF) o tu hoja de Google Sheets / Excel.</p>
+          <Link to="/importar" className="btn-primary w-full">📥 Importar extracto u hoja</Link>
+        </section>
+
+        <ResetSection />
+
         <button className="btn-ghost w-full text-bad" onClick={logout}>Cerrar sesión</button>
         <p className="pb-4 text-center text-xs text-ink-2">FinanzApp · tus datos son privados y solo tú puedes verlos.</p>
       </div>
@@ -124,5 +133,48 @@ function CategoryForm({ initial, onSave, onDelete }: { initial?: Category; onSav
         <button className="btn-primary flex-1">Guardar</button>
       </div>
     </form>
+  )
+}
+
+function ResetSection() {
+  const { ledger, reloadCategories, refresh } = useApp()
+  const toast = useToast()
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState('')
+  const [cats, setCats] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  if (ledger) return null
+  return (
+    <section className="card space-y-3 p-4" aria-label="Empezar de cero">
+      <h2 className="font-bold">Empezar de cero</h2>
+      <p className="text-sm text-ink-2">Borra todos tus gastos, ingresos y presupuestos. No se puede deshacer.</p>
+      {!open ? (
+        <button className="btn-ghost w-full text-bad" onClick={() => setOpen(true)}>Borrar todos mis datos…</button>
+      ) : (
+        <form className="space-y-3" onSubmit={async (e) => {
+          e.preventDefault()
+          if (text !== 'BORRAR') return setError('Escribe BORRAR para confirmar')
+          setBusy(true)
+          try {
+            await api.reset(cats)
+            await reloadCategories(); refresh()
+            setOpen(false); setText(''); setError(''); toast('Listo, empezaste de cero')
+          } catch (err) { setError((err as Error).message) } finally { setBusy(false) }
+        }}>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={cats} onChange={(e) => setCats(e.target.checked)} />
+            También restablecer las categorías a las de fábrica
+          </label>
+          <div><label className="label" htmlFor="reset-confirm">Escribe BORRAR para confirmar</label>
+            <input id="reset-confirm" className="input" autoComplete="off" value={text} onChange={(e) => setText(e.target.value)} /></div>
+          {error && <p role="alert" className="text-sm font-medium text-bad">{error}</p>}
+          <div className="flex gap-2">
+            <button type="button" className="btn-ghost flex-1" onClick={() => { setOpen(false); setText(''); setError('') }}>Cancelar</button>
+            <button className="btn-primary flex-1 bg-bad" disabled={busy || text !== 'BORRAR'}>Borrar todo</button>
+          </div>
+        </form>
+      )}
+    </section>
   )
 }

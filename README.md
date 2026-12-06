@@ -15,6 +15,8 @@ Aplicación web **mobile-first** de finanzas personales: registra tus gastos del
 | **Historial** | Lista agrupada por día, filtrable por rango de fechas, categoría y texto. Editar y eliminar gastos. |
 | **Analítica** | Distribución por categoría, gasto diario, tendencia de 6 meses, fijos vs. variables, por método de pago y detección de "fugas" (categorías que crecen > 20 %, presupuestos excedidos, gastos hormiga). |
 | **Compartir** | Comparte tus finanzas con otra persona (por ejemplo tu pareja) por correo: puede ver y editar gastos, ingresos, presupuestos y categorías. Un selector arriba cambia entre tus finanzas y las compartidas, y cada movimiento muestra quién lo registró. Puedes quitar el acceso cuando quieras. |
+| **Importar** | Carga un **extracto bancario en PDF** (Davivienda, cuenta de ahorros) con categorización automática, o una **hoja de planificación** de Google Sheets (por enlace) / .xlsx / .csv tomando por defecto la **última columna con datos**, como presupuesto del mes, gastos o ingresos. Vista previa editable antes de guardar; reimportar no duplica. |
+| **Empezar de cero** | En Ajustes: borra gastos, ingresos y presupuestos (y opcionalmente restablece las categorías). Pide escribir BORRAR. |
 | **Ajustes** | Perfil, moneda base, meta de ahorro mensual y categorías personalizadas (icono, color, tipo fijo/variable). |
 
 ## Stack

@@ -1,6 +1,17 @@
 // Cliente HTTP de la API. Guarda el token JWT en localStorage y lo envía como Bearer.
 import type { Budget, Category, Expense, Income, MonthSummary, SharesInfo, User } from '../../shared/types'
 
+export interface ImportPayload {
+  expenses?: { category_id: string; amount: number; date: string; description: string; payment_method: string; import_ref?: string }[]
+  incomes?: { amount: number; date: string; description: string; import_ref?: string }[]
+  budgets?: { category_id: string; year: number; month: number; limit_amount: number }[]
+}
+export interface ImportResult {
+  expenses: { inserted: number; skipped: number }
+  incomes: { inserted: number; skipped: number }
+  budgets: { saved: number }
+}
+
 const TOKEN_KEY = 'finanzapp.token'
 
 export const tokenStore = {
@@ -96,6 +107,16 @@ export const api = {
     request<{ copied: number }>('POST', '/budgets/copy', b),
 
   summary: (year: number, month: number) => request<MonthSummary>('GET', `/summary${qs({ year, month })}`),
+
+  importData: (b: ImportPayload) => request<ImportResult>('POST', '/import', b),
+  reset: (resetCategories: boolean) =>
+    request<{ expenses: number; incomes: number; budgets: number }>('POST', '/reset', { confirm: 'BORRAR', reset_categories: resetCategories }),
+  /** Descarga un Google Sheet / .xlsx de Drive compartido por enlace. */
+  async downloadSheet(url: string): Promise<Blob> {
+    const res = await fetch(`/api/import/sheet?url=${encodeURIComponent(url)}`, { headers: { authorization: `Bearer ${tokenStore.get()}` } })
+    if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).error ?? 'No pude descargar el archivo')
+    return res.blob()
+  },
 
   shares: () => request<SharesInfo>('GET', '/shares'),
   share: (email: string) => request<SharesInfo>('POST', '/shares', { email }),
