@@ -48,11 +48,12 @@ export function createRepo(db: Queryable) {
       // Categorías por defecto
       const values: unknown[] = []
       const tuples = DEFAULT_CATEGORIES.map((c, i) => {
-        values.push(user.id, c.name, c.icon, c.color, c.type)
-        const b = i * 5
-        return `($${b + 1}, $${b + 2}, $${b + 3}, $${b + 4}, $${b + 5})`
+        values.push(user.id, c.name, c.icon, c.color, c.type, i)
+        const b = i * 6
+        // created_at escalonado para conservar el orden por defecto (más usadas primero)
+        return `($${b + 1}, $${b + 2}, $${b + 3}, $${b + 4}, $${b + 5}, NOW() + make_interval(secs => $${b + 6}::int))`
       })
-      await db.query(`INSERT INTO categories (user_id, name, icon, color, type) VALUES ${tuples.join(', ')}`, values)
+      await db.query(`INSERT INTO categories (user_id, name, icon, color, type, created_at) VALUES ${tuples.join(', ')}`, values)
       return user
     },
     async findUserByEmail(email: string): Promise<(User & { password_hash: string }) | null> {

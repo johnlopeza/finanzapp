@@ -2,6 +2,8 @@
 
 Aplicación web **mobile-first** de finanzas personales: registra tus gastos del mes en segundos, organízalos por categorías, define presupuestos con alertas tipo semáforo y sigue el progreso de tu meta de ahorro.
 
+**🌐 Producción:** https://finanzapp-co.netlify.app  ·  Cuenta demo: `demo@finanzapp.app` / `Demo12345!`
+
 ## Funcionalidades
 
 | Módulo | Qué hace |

@@ -62,7 +62,7 @@ describe('creación de usuario', () => {
 
     const cats = await call('GET', '/categories', { token: reg.data.token })
     expect(cats.data.length).toBeGreaterThanOrEqual(8)
-    expect(cats.data.map((c: any) => c.name)).toContain('Alimentación')
+    expect(cats.data.slice(0, 3).map((c: any) => c.name)).toEqual(['Vivienda', 'Alimentación', 'Transporte'])
 
     const login = await call('POST', '/auth/login', { body: { email: 'ANA@correo.com', password: 'clave-segura-1' } })
     expect(login.status).toBe(200)
