@@ -56,6 +56,12 @@ test('flujo completo: registro, gasto rápido, presupuesto con semáforo, histor
   await page.getByRole('button', { name: 'Guardar gasto' }).click()
   await expect(row).toContainText('Excedido')
 
+  // Inicio muestra el presupuesto total y el disponible
+  await page.getByRole('link', { name: 'Inicio' }).click()
+  await expect(page.getByTestId('budget-total')).toHaveText(/50/)
+  await expect(page.getByText('Presupuesto total')).toBeVisible()
+  await noHorizontalOverflow(page)
+
   // Historial filtrable
   await page.getByRole('link', { name: 'Movimientos' }).click()
   await expect(page.getByTestId('expense-row')).toHaveCount(2)

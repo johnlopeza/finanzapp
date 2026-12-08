@@ -33,16 +33,20 @@ export function HomePage() {
             <p className="text-4xl font-extrabold tabular-nums" data-testid="spent-total">{formatMoney(s.spent, cur)}</p>
             {projected > s.spent && <p className="mt-1 text-xs opacity-90">A este ritmo cerrarás el mes en {formatMoney(projected, cur)}</p>}
           </div>
-          <dl className="grid grid-cols-3 divide-x divide-black/5 text-center">
-            <div className="p-3">
+          <dl className="grid grid-cols-2 gap-px bg-black/5 text-center sm:grid-cols-4">
+            <div className="bg-white p-3">
               <dt className="text-xs text-ink-2">Ingresos</dt>
               <dd className="font-bold tabular-nums text-good">{formatMoney(s.income, cur, true)}</dd>
             </div>
-            <div className="p-3">
+            <div className="bg-white p-3">
               <dt className="text-xs text-ink-2">Gastos</dt>
               <dd className="font-bold tabular-nums">{formatMoney(s.spent, cur, true)}</dd>
             </div>
-            <div className="p-3">
+            <div className="bg-white p-3">
+              <dt className="text-xs text-ink-2">Presupuesto total</dt>
+              <dd className="font-bold tabular-nums" data-testid="budget-total">{s.budgetTotal > 0 ? formatMoney(s.budgetTotal, cur, true) : '—'}</dd>
+            </div>
+            <div className="bg-white p-3">
               <dt className="text-xs text-ink-2">Presupuesto disp.</dt>
               <dd className={`font-bold tabular-nums ${s.budgetRemaining < 0 ? 'text-bad' : ''}`} data-testid="budget-remaining">
                 {s.budgetTotal > 0 ? formatMoney(s.budgetRemaining, cur, true) : '—'}
