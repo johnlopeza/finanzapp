@@ -8,6 +8,8 @@ export interface ApiDeps {
   repo: Repo
   jwtSecret: string
   now?: () => Date
+  /** Para pruebas: reemplaza la descarga de Google */
+  fetchSheet?: (url: string) => Promise<Response>
 }
 
 class HttpError extends Error {
@@ -93,21 +95,38 @@ export function googleFileId(url: string): string | null {
   return m ? m[1] : null
 }
 
-async function downloadGoogleSheet(id: string): Promise<ArrayBuffer> {
+/** Resultado de intentar descargar un archivo de Google por enlace. */
+export type SheetFetch = (url: string) => Promise<Response>
+
+const PRIVATE_MSG =
+  'Tu hoja es privada: Google no deja descargarla con el enlace. En Google Sheets toca Compartir → Acceso general → ' +
+  '"Cualquier persona con el enlace" (Lector) y vuelve a intentar, o descárgala como .xlsx (Archivo → Descargar) y súbela aquí.'
+
+export async function downloadGoogleSheet(id: string, doFetch: SheetFetch = (u) => fetch(u, { redirect: 'follow', headers: { 'user-agent': 'Mozilla/5.0 (FinanzApp importador)' } })): Promise<ArrayBuffer> {
   // Hoja nativa de Google → exportar a xlsx; archivo .xlsx subido a Drive → descarga directa.
   const candidates = [
     `https://docs.google.com/spreadsheets/d/${id}/export?format=xlsx`,
+    `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t`,
     `https://drive.google.com/uc?export=download&id=${id}`,
   ]
+  let privateFile = false
+  let notFound = false
   for (const url of candidates) {
     let res: Response
     try {
-      res = await fetch(url, { redirect: 'follow' })
+      res = await doFetch(url)
     } catch {
       continue
     }
-    const finalHost = new URL(res.url).hostname
-    if (!finalHost.endsWith('google.com') && !finalHost.endsWith('googleusercontent.com')) continue
+    const finalUrl = new URL(res.url || url)
+    const h = finalUrl.hostname
+    if (!(h === 'google.com' || h.endsWith('.google.com') || h.endsWith('.googleusercontent.com'))) continue
+    // Sin permiso Google redirige al inicio de sesión (o responde 401/403)
+    if (finalUrl.hostname === 'accounts.google.com' || /ServiceLogin|signin/i.test(finalUrl.pathname) || res.status === 401 || res.status === 403) {
+      privateFile = true
+      continue
+    }
+    if (res.status === 404) { notFound = true; continue }
     const type = res.headers.get('content-type') ?? ''
     if (!res.ok || type.includes('text/html')) continue
     const buf = await res.arrayBuffer()
@@ -116,7 +135,9 @@ async function downloadGoogleSheet(id: string): Promise<ArrayBuffer> {
     const head = new Uint8Array(buf.slice(0, 2))
     if (head[0] === 0x50 && head[1] === 0x4b) return buf
   }
-  throw new HttpError(422, 'No pude descargar el archivo. Compártelo como "Cualquier persona con el enlace" o descárgalo como .xlsx y súbelo.')
+  if (privateFile) throw new HttpError(422, PRIVATE_MSG)
+  if (notFound) throw new HttpError(404, 'No encontré ese archivo en Google. Revisa que el enlace esté completo.')
+  throw new HttpError(422, 'No pude descargar el archivo. Compártelo como "Cualquier persona con el enlace" o descárgalo como .xlsx y súbelo aquí.')
 }
 
 function localToday(now: Date) {
@@ -418,7 +439,7 @@ export function createApi(deps: ApiDeps) {
     if (path === '/import/sheet' && m === 'GET') {
       const id = googleFileId(q.get('url') ?? '')
       if (!id) throw new HttpError(400, 'Pega un enlace de Google Sheets o Google Drive')
-      const bytes = await downloadGoogleSheet(id)
+      const bytes = await downloadGoogleSheet(id, deps.fetchSheet)
       return new Response(bytes, { headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } })
     }
 

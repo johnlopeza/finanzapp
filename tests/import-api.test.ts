@@ -100,6 +100,37 @@ describe('importación', () => {
     expect(now.map((c: any) => c.name).sort()).toEqual(cats.map((c: any) => c.name).sort())
   })
 
+  it('descarga de Google Sheets: privada, no encontrada y pública', async () => {
+    const seen: string[] = []
+    let behavior: 'private' | 'missing' | 'xlsx-office' = 'private'
+    const fake = async (url: string) => {
+      seen.push(url)
+      if (behavior === 'private') return Object.defineProperty(new Response('<html>login</html>', { headers: { 'content-type': 'text/html' } }), 'url', { value: 'https://accounts.google.com/ServiceLogin?continue=x' })
+      if (behavior === 'missing') return Object.defineProperty(new Response('no', { status: 404 }), 'url', { value: url })
+      // Archivo .xlsx subido a Drive: la exportación de Sheets falla y la descarga directa funciona
+      if (url.includes('/export?')) return Object.defineProperty(new Response('x', { status: 400 }), 'url', { value: url })
+      return Object.defineProperty(new Response(new Uint8Array([0x50, 0x4b, 3, 4, 9]), { headers: { 'content-type': 'application/octet-stream' } }), 'url', { value: url })
+    }
+    const api2 = createApi({ repo: createRepo(db.pool), jwtSecret: 'x'.repeat(40), fetchSheet: fake })
+    const reg = await api2(new Request('http://localhost/api/auth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'gs@test.com', password: 'clave-segura-1', name: 'G' }) }))
+    const token = (await reg.json()).token
+    const get = (u: string) => api2(new Request(`http://localhost/api/import/sheet?url=${encodeURIComponent(u)}`, { headers: { authorization: `Bearer ${token}` } }))
+    const link = 'https://docs.google.com/spreadsheets/d/1zAbCdEfGhIjKlMnOp/edit?usp=drivesdk&rtpof=true'
+
+    let r = await get(link)
+    expect(r.status).toBe(422)
+    expect((await r.json()).error).toMatch(/privada.*Cualquier persona con el enlace/)
+    behavior = 'missing'
+    expect((await get(link)).status).toBe(404)
+    behavior = 'xlsx-office'
+    seen.length = 0
+    r = await get(link)
+    expect(r.status).toBe(200)
+    expect(new Uint8Array(await r.arrayBuffer())[0]).toBe(0x50)
+    expect(seen[0]).toContain('/spreadsheets/d/1zAbCdEfGhIjKlMnOp/export?format=xlsx')
+    expect(seen[1]).toContain('drive.usercontent.google.com/download?id=1zAbCdEfGhIjKlMnOp')
+  })
+
   it('descarga de Sheet exige un enlace de Google', async () => {
     const u = await register('sheet@test.com', 'S')
     const r = await call('GET', `/import/sheet?url=${encodeURIComponent('https://example.com/x')}`, { token: u.token })

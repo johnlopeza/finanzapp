@@ -4,7 +4,7 @@ import type { Category } from '../../shared/types'
 import { CATEGORY_COLORS } from '../../shared/finance'
 import { categorize, normalize } from '../../shared/categorize'
 import { parseDaviviendaStatement, type StatementMovement } from '../../shared/statement'
-import { analyzeSheet, extractItems, type SheetAnalysis, type SheetItem } from '../../shared/sheet'
+import { analyzeSheet, buildSheetPayload, extractItems, type SheetAnalysis, type SheetItem, type SheetMode } from '../../shared/sheet'
 import { useApp } from '../context/AppContext'
 import { api, ApiError, type ImportPayload } from '../lib/api'
 import { formatDate, formatMoney, monthLabel } from '../lib/format'
@@ -224,7 +224,7 @@ function StatementImport() {
 
 /* ---------------------------------------------------------- hoja de cálculo */
 
-type Mode = 'budgets' | 'expenses' | 'incomes'
+type Mode = SheetMode
 interface SheetRow extends SheetItem { selected: boolean; cat: CatValue }
 
 function SheetImport() {
@@ -235,7 +235,7 @@ function SheetImport() {
   const [book, setBook] = useState<WorkbookSheet[] | null>(null)
   const [sheetIdx, setSheetIdx] = useState(0)
   const [column, setColumn] = useState<number | null>(null)
-  const [mode, setMode] = useState<Mode>('budgets')
+  const [mode, setMode] = useState<Mode>('both')
   const [target, setTarget] = useState(`${period.year}-${String(period.month).padStart(2, '0')}`)
   const [rows, setRows] = useState<SheetRow[]>([])
   const [error, setError] = useState('')
@@ -256,7 +256,7 @@ function SheetImport() {
     const a = analyzeSheet(sheets[i].rows)
     const col = a?.defaultColumn ?? null
     setColumn(col)
-    setMode(/ingreso/i.test(sheets[i].name) ? 'incomes' : 'budgets')
+    setMode(/ingreso/i.test(sheets[i].name) ? 'incomes' : 'both')
     buildRows(sheets[i], a, col)
   }
 
@@ -293,20 +293,11 @@ function SheetImport() {
     setBusy(true); setError('')
     try {
       const resolve = mode === 'incomes' ? (v: string) => v : await ensureCategories(selected.map((r) => r.cat), categories, reloadCategories)
-      const date = `${target}-01`
-      const ref = (r: SheetRow) => `sheet:${target}:${normalize(r.group)}:${normalize(r.description)}`.slice(0, 200)
-      const payload: ImportPayload = {}
-      if (mode === 'budgets') {
-        const sums = new Map<string, number>()
-        for (const r of selected) sums.set(resolve(r.cat), Math.round(((sums.get(resolve(r.cat)) ?? 0) + r.amount) * 100) / 100)
-        payload.budgets = [...sums.entries()].map(([category_id, limit_amount]) => ({ category_id, year: ty, month: tm, limit_amount }))
-      } else if (mode === 'expenses') {
-        payload.expenses = selected.map((r) => ({ category_id: resolve(r.cat), amount: r.amount, date, description: r.description.slice(0, 140), payment_method: 'otro', import_ref: ref(r) }))
-      } else {
-        payload.incomes = selected.map((r) => ({ amount: r.amount, date, description: `${r.group} · ${r.description}`.slice(0, 140), import_ref: ref(r) }))
-      }
+      const payload: ImportPayload = buildSheetPayload(selected, mode, target, (r) => resolve((r as SheetRow).cat))
       const res = await api.importData(payload)
-      toast(mode === 'budgets' ? `Presupuesto de ${monthLabel(ty, tm)} guardado (${res.budgets.saved} categorías)`
+      const dup = res.expenses.skipped ? ` (${res.expenses.skipped} ya existían)` : ''
+      toast(mode === 'both' ? `Importados ${res.expenses.inserted} gastos${dup} y presupuesto de ${monthLabel(ty, tm)} (${res.budgets.saved} categorías)`
+        : mode === 'budgets' ? `Presupuesto de ${monthLabel(ty, tm)} guardado (${res.budgets.saved} categorías)`
         : mode === 'expenses' ? `Importados ${res.expenses.inserted} gastos${res.expenses.skipped ? ` (${res.expenses.skipped} ya existían)` : ''}`
         : `Importados ${res.incomes.inserted} ingresos${res.incomes.skipped ? ` (${res.incomes.skipped} ya existían)` : ''}`)
       refresh()
@@ -320,8 +311,13 @@ function SheetImport() {
       <section className="card space-y-3 p-4">
         <p className="text-sm text-ink-2">
           Usa tu hoja de planificación (columnas <i>Categoría · Descripción · meses</i>). Por defecto tomamos la <b>última columna con datos</b>.
-          Puedes pegar el enlace de Google Sheets (compartido como "Cualquier persona con el enlace") o subir el archivo .xlsx / .csv.
+          Cada fila se guarda como <b>gasto del mes</b> y la suma por categoría como <b>presupuesto del mes</b> (puedes cambiarlo abajo).
         </p>
+        <details className="text-xs text-ink-2">
+          <summary className="cursor-pointer font-semibold">¿El enlace no abre?</summary>
+          <p className="mt-1">Google solo deja leer la hoja si está compartida: en Google Sheets toca <b>Compartir → Acceso general → "Cualquier persona con el enlace"</b> (Lector).
+            Si prefieres no compartirla, usa <b>Archivo → Descargar → Microsoft Excel (.xlsx)</b> y súbela con el botón de abajo: el archivo se lee solo en tu dispositivo.</p>
+        </details>
         <div className="flex gap-2">
           <label htmlFor="sheet-url" className="sr-only">Enlace de Google Sheets</label>
           <input id="sheet-url" className="input min-w-0 flex-1" placeholder="https://docs.google.com/spreadsheets/d/…" value={url} onChange={(e) => setUrl(e.target.value)} />
@@ -351,8 +347,9 @@ function SheetImport() {
           </label>
           <label className="text-xs text-ink-2">Importar como
             <select className="input mt-1" value={mode} onChange={(e) => setMode(e.target.value as Mode)}>
-              <option value="budgets">Presupuesto del mes (límites por categoría)</option>
-              <option value="expenses">Gastos del mes</option>
+              <option value="both">Movimientos y presupuesto del mes</option>
+              <option value="budgets">Solo presupuesto del mes (límites por categoría)</option>
+              <option value="expenses">Solo gastos del mes</option>
               <option value="incomes">Ingresos del mes</option>
             </select>
           </label>

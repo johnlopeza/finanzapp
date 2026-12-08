@@ -68,7 +68,7 @@ export function extractItems(rows: Cell[][], a: SheetAnalysis, column: number): 
     if (isText(r[a.groupCol])) group = String(r[a.groupCol]).trim()
     const description = isText(r[a.descCol]) ? String(r[a.descCol]).trim() : ''
     const v = r[column]
-    if (!description || !isNum(v) || v <= 0) continue
+    if (!description || !isNum(v) || v < 0.01) continue
     // Fila de totales sin descripción → ya filtrada; "Total" explícito también se omite
     if (/^total/i.test(description)) continue
     items.push({ group: group || 'Otros', description, amount: Math.round(v * 100) / 100 })
@@ -85,4 +85,50 @@ export function groupTotals(items: SheetItem[]): { group: string; total: number;
     m.set(it.group, g)
   }
   return [...m.entries()].map(([group, v]) => ({ group, ...v }))
+}
+
+export type SheetMode = 'both' | 'budgets' | 'expenses' | 'incomes'
+
+export interface SheetPayload {
+  expenses?: { category_id: string; amount: number; date: string; description: string; payment_method: string; import_ref: string }[]
+  incomes?: { amount: number; date: string; description: string; import_ref: string }[]
+  budgets?: { category_id: string; year: number; month: number; limit_amount: number }[]
+}
+
+const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+
+/**
+ * Arma lo que se envía a /api/import a partir de las filas elegidas.
+ * "both": cada fila queda como gasto del mes Y la suma por categoría como presupuesto del mes.
+ * `categoryOf` devuelve el id de categoría de cada fila (no se usa para ingresos).
+ */
+export function buildSheetPayload(
+  rows: SheetItem[], mode: SheetMode, target: string, categoryOf: (r: SheetItem) => string,
+): SheetPayload {
+  const [year, month] = target.split('-').map(Number)
+  const date = `${target}-01`
+  // Filas repetidas (mismo grupo y descripción) reciben un sufijo :2, :3… para no descartarse como duplicadas
+  const seen = new Map<string, number>()
+  const refs = new Map<SheetItem, string>()
+  for (const r of rows) {
+    const base = `sheet:${target}:${norm(r.group)}:${norm(r.description)}`.slice(0, 190)
+    const n = (seen.get(base) ?? 0) + 1
+    seen.set(base, n)
+    refs.set(r, n > 1 ? `${base}:${n}` : base)
+  }
+  const ref = (r: SheetItem) => refs.get(r)!
+  const out: SheetPayload = {}
+  if (mode === 'incomes') {
+    out.incomes = rows.map((r) => ({ amount: r.amount, date, description: `${r.group} · ${r.description}`.slice(0, 140), import_ref: ref(r) }))
+    return out
+  }
+  if (mode === 'expenses' || mode === 'both') {
+    out.expenses = rows.map((r) => ({ category_id: categoryOf(r), amount: r.amount, date, description: r.description.slice(0, 140), payment_method: 'otro', import_ref: ref(r) }))
+  }
+  if (mode === 'budgets' || mode === 'both') {
+    const sums = new Map<string, number>()
+    for (const r of rows) sums.set(categoryOf(r), Math.round(((sums.get(categoryOf(r)) ?? 0) + r.amount) * 100) / 100)
+    out.budgets = [...sums.entries()].map(([category_id, limit_amount]) => ({ category_id, year, month, limit_amount }))
+  }
+  return out
 }

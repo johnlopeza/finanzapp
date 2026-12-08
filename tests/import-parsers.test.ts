@@ -1,7 +1,7 @@
 // Lectores de importación: extracto PDF (datos sintéticos), hojas de planificación y CSV.
 import { describe, expect, it } from 'vitest'
 import { parseDaviviendaStatement, parseStatementAmount, type TextItem } from '../shared/statement'
-import { analyzeSheet, extractItems, groupTotals, type Cell } from '../shared/sheet'
+import { analyzeSheet, buildSheetPayload, extractItems, groupTotals, type Cell } from '../shared/sheet'
 import { categorize } from '../shared/categorize'
 import { parseCsv } from '../shared/csv'
 import { googleFileId } from '../server/api'
@@ -104,5 +104,37 @@ describe('CSV y enlaces de Google', () => {
     expect(googleFileId('https://evil.com/spreadsheets/d/abc_DEF-123456789/')).toBeNull()
     expect(googleFileId('http://docs.google.com/spreadsheets/d/abc_DEF-123456789/')).toBeNull()
     expect(googleFileId('no es url')).toBeNull()
+  })
+})
+
+describe('carga de la hoja como movimientos y presupuesto', () => {
+  const items = [
+    { group: 'Vivienda', description: 'Arriendo', amount: 1600000 },
+    { group: 'Vivienda', description: 'Administración', amount: 210000.5 },
+    { group: 'Servicios', description: 'Internet', amount: 85000 },
+  ]
+  const cat = (r: { group: string }) => `id-${r.group}`
+  it('"both" crea un gasto por fila y el presupuesto sumado por categoría', () => {
+    const p = buildSheetPayload(items, 'both', '2026-12', cat)
+    expect(p.expenses).toHaveLength(3)
+    expect(p.expenses![1]).toEqual({ category_id: 'id-Vivienda', amount: 210000.5, date: '2026-12-01', description: 'Administración', payment_method: 'otro', import_ref: 'sheet:2026-12:vivienda:administracion' })
+    expect(p.budgets).toEqual([
+      { category_id: 'id-Vivienda', year: 2026, month: 12, limit_amount: 1810000.5 },
+      { category_id: 'id-Servicios', year: 2026, month: 12, limit_amount: 85000 },
+    ])
+    expect(p.incomes).toBeUndefined()
+  })
+  it('filas repetidas no se pierden como duplicadas', () => {
+    const p = buildSheetPayload([...items, { group: 'Vivienda', description: 'Arriendo', amount: 5 }], 'both', '2026-12', cat)
+    expect(p.expenses!.map((e) => e.import_ref)).toEqual([
+      'sheet:2026-12:vivienda:arriendo', 'sheet:2026-12:vivienda:administracion', 'sheet:2026-12:servicios:internet', 'sheet:2026-12:vivienda:arriendo:2',
+    ])
+  })
+  it('modos sueltos', () => {
+    expect(Object.keys(buildSheetPayload(items, 'budgets', '2026-12', cat))).toEqual(['budgets'])
+    expect(Object.keys(buildSheetPayload(items, 'expenses', '2026-12', cat))).toEqual(['expenses'])
+    const inc = buildSheetPayload(items, 'incomes', '2027-01', cat)
+    expect(Object.keys(inc)).toEqual(['incomes'])
+    expect(inc.incomes![0]).toMatchObject({ date: '2027-01-01', description: 'Vivienda · Arriendo' })
   })
 })

@@ -19,6 +19,21 @@ const CSV = [
   ';Total;1.780.000;1.905.000',
 ].join('\n')
 
+test('importar hoja como movimientos y presupuesto (opción por defecto)', async ({ page }) => {
+  await register(page)
+  await page.goto('/importar')
+  await page.getByRole('tab', { name: /Hoja de cálculo/ }).click()
+  await page.locator('input[type=file]').setInputFiles({ name: 'plan.csv', mimeType: 'text/csv', buffer: Buffer.from(CSV) })
+  await expect(page.getByLabel('Importar como')).toHaveValue('both')
+  await page.getByRole('button', { name: 'Importar', exact: true }).click()
+  await expect(page.getByText(/Importados 3 gastos y presupuesto de/)).toBeVisible()
+  await page.goto('/presupuestos')
+  await expect(page.getByText('Vivienda').first()).toBeVisible()
+  await expect(page.getByText(/1\.810\.000/).first()).toBeVisible()
+  await page.goto('/movimientos')
+  await expect(page.getByText('Arriendo')).toBeVisible()
+})
+
 test('importar hoja (última columna) como gastos y empezar de cero', async ({ page }) => {
   await register(page)
   await page.goto('/importar')
