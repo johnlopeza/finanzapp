@@ -68,3 +68,25 @@ test('importar hoja (última columna) como gastos y empezar de cero', async ({ p
   await page.goto('/movimientos')
   await expect(page.getByText('Comida perro')).toHaveCount(0)
 })
+
+test('importar extracto en hoja de movimientos + presupuesto de la otra pestaña', async ({ page }) => {
+  await register(page)
+  await page.goto('/importar')
+  await page.getByRole('tab', { name: /Hoja de cálculo/ }).click()
+  await page.locator('input[type=file]').setInputFiles('tests/fixtures/movimientos.xlsx')
+  await expect(page.getByText('Movimientos · 7 movimientos')).toBeVisible()
+  // El valor positivo sin categoría de ingreso queda por revisar y desmarcado
+  await expect(page.getByLabel('Importar Agua')).not.toBeChecked()
+  await expect(page.getByRole('button', { name: 'Por revisar (1)' })).toBeVisible()
+  // "Por clasificar" aprende la categoría de la misma droguería
+  await expect(page.getByLabel('Categoría de Compra DROGUERIA SALUDABLE · Farmacia').nth(1)).toHaveValue(/.+/)
+  await expect(page.getByText('categoría aprendida de tu hoja')).toBeVisible()
+  await expect(page.getByText(/Guardar también el presupuesto de «Hoja 1» \(4 rubros/)).toBeVisible()
+  await page.getByLabel('Mes del presupuesto').fill('2026-12')
+  await page.getByRole('button', { name: 'Importar 6' }).click()
+  await expect(page.getByText(/Importados 5 gastos y 1 ingresos · presupuesto de Diciembre 2026 \(3 categorías\)/)).toBeVisible()
+  await expect(page).toHaveURL(/movimientos/)
+  await expect(page.getByText('Compra TEATRO BOLETAS · Tickets')).toBeVisible()
+  await page.goto('/presupuestos')
+  await expect(page.getByText('Gastos Fijos').first()).toBeVisible()
+})

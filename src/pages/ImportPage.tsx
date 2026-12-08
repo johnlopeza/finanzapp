@@ -5,6 +5,7 @@ import { CATEGORY_COLORS } from '../../shared/finance'
 import { categorize, normalize } from '../../shared/categorize'
 import { parseDaviviendaStatement, type StatementMovement } from '../../shared/statement'
 import { analyzeSheet, buildSheetPayload, extractItems, type SheetAnalysis, type SheetItem, type SheetMode } from '../../shared/sheet'
+import { detectMovementsSheet, parseMovementsSheet, type SheetMovement } from '../../shared/movements'
 import { useApp } from '../context/AppContext'
 import { api, ApiError, type ImportPayload } from '../lib/api'
 import { formatDate, formatMoney, monthLabel } from '../lib/format'
@@ -50,12 +51,14 @@ type CatValue = string
 function defaultSheetCategory(categories: Category[], group: string, description: string): CatValue {
   const g = findCategory(categories, group) ?? findCategory(categories, SYNONYMS[normalize(group)] ?? '')
   if (g) return g.id
+  // Si la hoja trae su propia categoría (p. ej. "Gastos Fijos"), se respeta y se crea; si no, se adivina por el comercio
+  if (group.trim() && normalize(group) !== 'otros') return `new:${group.trim().replace(/\s+/g, ' ')}`
   const guess = categorize(description).category
   if (guess !== 'Otros') {
     const c = findCategory(categories, guess)
     if (c) return c.id
   }
-  return `new:${group.trim().replace(/\s+/g, ' ')}`
+  return (findCategory(categories, 'Otros') ?? categories[0])?.id ?? 'new:Otros'
 }
 
 function CategorySelect({ value, onChange, categories, extraNew, label }: {
@@ -100,58 +103,155 @@ function ResultSummary({ children }: { children: ReactNode }) {
 
 /* --------------------------------------------------------------- extracto */
 
-interface Row extends StatementMovement { selected: boolean; categoryId: string }
+interface Row extends StatementMovement { selected: boolean; categoryId: CatValue; needsReview?: string | null; categorySource?: SheetMovement['categorySource'] }
 
-function StatementImport() {
-  const { categories, currency, refresh, setPeriod } = useApp()
+/** Presupuesto opcional que acompaña a los movimientos (p. ej. la pestaña "Hoja 1" del mismo libro). */
+interface BudgetSource { sheetName: string; items: SheetItem[] }
+
+const monthOf = (rows: { date: string }[]) => {
+  const last = rows.map((r) => r.date).sort().pop()
+  return last ? last.slice(0, 7) : ''
+}
+
+function MovementsReview({ initialRows, heading, budget }: { initialRows: Row[]; heading: ReactNode; budget?: BudgetSource }) {
+  const { categories, currency, refresh, setPeriod, reloadCategories } = useApp()
   const toast = useToast()
   const nav = useNavigate()
-  const [rows, setRows] = useState<Row[] | null>(null)
-  const [meta, setMeta] = useState<{ bank: string; year: number; month: number } | null>(null)
-  const [error, setError] = useState('')
+  const [rows, setRows] = useState<Row[]>(initialRows)
+  const [filter, setFilter] = useState<'all' | 'expense' | 'income' | 'review'>('all')
   const [busy, setBusy] = useState(false)
-  const [filter, setFilter] = useState<'all' | 'expense' | 'income'>('all')
+  const [error, setError] = useState('')
+  const [withBudget, setWithBudget] = useState(!!budget)
+  const [budgetMonth, setBudgetMonth] = useState(monthOf(initialRows))
 
-  async function onFile(file: File | undefined) {
-    if (!file) return
-    setError(''); setRows(null); setBusy(true)
+  const update = (i: number, patch: Partial<Row>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)))
+  const sel = rows.filter((r) => r.selected)
+  const selExp = sel.filter((r) => r.kind === 'expense'), selInc = sel.filter((r) => r.kind === 'income')
+  const total = (rs: Row[]) => rs.reduce((a, r) => a + r.amount, 0)
+  const newNames = [...new Set(rows.filter((r) => r.categoryId.startsWith('new:')).map((r) => r.categoryId.slice(4)))]
+  const reviewCount = rows.filter((r) => r.needsReview).length
+  const visible = (r: Row) => filter === 'all' || (filter === 'review' ? !!r.needsReview : r.kind === filter)
+  const budgetItems = budget && withBudget ? budget.items : []
+  const budgetCats = budgetItems.map((it) => defaultSheetCategory(categories, it.group, it.description))
+
+  async function doImport() {
+    if (!sel.length && !budgetItems.length) return
+    setBusy(true); setError('')
     try {
-      const parsed = parseDaviviendaStatement(await readPdfItems(file))
-      const otros = findCategory(categories, 'Otros') ?? categories[0]
-      setMeta({ bank: parsed.bank, year: parsed.year, month: parsed.month })
-      setRows(parsed.movements.map((m) => ({
-        ...m,
-        selected: !m.ownTransfer,
-        categoryId: (findCategory(categories, m.category) ?? otros).id,
-      })))
+      const resolve = await ensureCategories([...selExp.map((r) => r.categoryId), ...budgetCats], categories, reloadCategories)
+      const payload: ImportPayload = {
+        expenses: selExp.map((r) => ({ category_id: resolve(r.categoryId), amount: r.amount, date: r.date, description: r.description.slice(0, 140), payment_method: r.payment_method, import_ref: r.import_ref })),
+        incomes: selInc.map((r) => ({ amount: r.amount, date: r.date, description: r.description.slice(0, 140), import_ref: r.import_ref })),
+      }
+      if (budgetItems.length && budgetMonth) {
+        const cats = new Map(budgetItems.map((it, i) => [it, resolve(budgetCats[i])]))
+        payload.budgets = buildSheetPayload(budgetItems, 'budgets', budgetMonth, (it) => cats.get(it)!).budgets
+      }
+      const res = await api.importData(payload)
+      const skipped = res.expenses.skipped + res.incomes.skipped
+      toast(`Importados ${res.expenses.inserted} gastos y ${res.incomes.inserted} ingresos${skipped ? ` (${skipped} ya existían)` : ''}` +
+        (payload.budgets ? ` · presupuesto de ${monthLabel(Number(budgetMonth.slice(0, 4)), Number(budgetMonth.slice(5)))} (${res.budgets.saved} categorías)` : ''))
+      refresh()
+      const m = monthOf(sel.length ? sel : initialRows)
+      if (m) setPeriod({ year: Number(m.slice(0, 4)), month: Number(m.slice(5)) })
+      nav('/movimientos')
     } catch (err) {
-      setError((err as Error).message || 'No pude leer el PDF')
+      setError((err as Error).message)
     } finally {
       setBusy(false)
     }
   }
 
-  const update = (i: number, patch: Partial<Row>) => setRows((rs) => rs!.map((r, j) => (j === i ? { ...r, ...patch } : r)))
-  const sel = rows?.filter((r) => r.selected) ?? []
-  const selExp = sel.filter((r) => r.kind === 'expense'), selInc = sel.filter((r) => r.kind === 'income')
-  const total = (rs: Row[]) => rs.reduce((a, r) => a + r.amount, 0)
+  return (
+    <>
+      <section className="card p-4 text-sm">
+        {heading}
+        <div className="mt-3 flex flex-wrap gap-2">
+          {([['all', 'Todos'], ['expense', 'Gastos'], ['income', 'Ingresos'], ...(reviewCount ? [['review', `Por revisar (${reviewCount})`]] : [])] as [typeof filter, string][]).map(([k, l]) => (
+            <button key={k} aria-pressed={filter === k} onClick={() => setFilter(k)}
+              className={`chip ${filter === k ? 'border-brand-600 bg-brand-50 text-brand-700' : 'border-black/10 bg-white text-ink-2'}`}>{l}</button>
+          ))}
+          <button className="chip border-black/10 bg-white text-ink-2" onClick={() => setRows(rows.map((r) => ({ ...r, selected: visible(r) ? true : r.selected })))}>Marcar todos</button>
+          <button className="chip border-black/10 bg-white text-ink-2" onClick={() => setRows(rows.map((r) => ({ ...r, selected: visible(r) ? false : r.selected })))}>Desmarcar</button>
+        </div>
+        {budget && (
+          <div className="mt-3 space-y-2 rounded-xl bg-black/[0.03] p-3">
+            <label className="flex items-center gap-2 font-medium">
+              <input type="checkbox" className="size-5 accent-brand-600" checked={withBudget} onChange={(e) => setWithBudget(e.target.checked)} />
+              Guardar también el presupuesto de «{budget.sheetName}» ({budget.items.length} rubros · {formatMoney(total(budget.items as unknown as Row[]), currency)})
+            </label>
+            {withBudget && (
+              <label className="flex items-center gap-2 text-xs text-ink-2">Para el mes
+                <input type="month" aria-label="Mes del presupuesto" className="input w-auto py-1" value={budgetMonth} onChange={(e) => e.target.value && setBudgetMonth(e.target.value)} />
+              </label>
+            )}
+          </div>
+        )}
+        {error && <p role="alert" className="mt-3 rounded-xl bg-bad/10 px-3 py-2 text-sm font-medium text-bad">{error}</p>}
+      </section>
 
-  async function doImport() {
-    if (!sel.length) return
-    setBusy(true); setError('')
+      <ul className="card divide-y divide-black/5" aria-label="Movimientos a importar" data-testid="statement-rows">
+        {rows.map((r, i) => !visible(r) ? null : (
+          <li key={r.import_ref} className={`flex items-start gap-3 px-3 py-2.5 ${r.selected ? '' : 'opacity-50'}`}>
+            <input type="checkbox" className="mt-1 size-5 accent-brand-600" checked={r.selected} onChange={(e) => update(i, { selected: e.target.checked })}
+              aria-label={`Importar ${r.description}`} />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium">{r.description}</p>
+              <p className="text-xs text-ink-2">
+                {formatDate(r.date)}{r.ownTransfer && ' · entre tus cuentas'}
+                {r.categorySource === 'learned' && ' · categoría aprendida de tu hoja'}
+                {r.categorySource === 'auto' && r.kind === 'expense' && ' · categoría sugerida'}
+              </p>
+              {r.needsReview && <p className="text-xs font-medium text-warn">⚠ {r.needsReview}</p>}
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                {r.kind === 'expense' && (
+                  <CategorySelect label={`Categoría de ${r.description}`} value={r.categoryId} categories={categories} extraNew={newNames} onChange={(v) => update(i, { categoryId: v })} />
+                )}
+                <button className="text-xs font-semibold text-brand-700" onClick={() => update(i, { kind: r.kind === 'expense' ? 'income' : 'expense', needsReview: null, selected: true })}>
+                  {r.kind === 'expense' ? 'Es un ingreso' : 'Es un gasto'}
+                </button>
+              </div>
+            </div>
+            <span className={`shrink-0 text-sm font-semibold tabular-nums ${r.kind === 'income' ? 'text-good' : ''}`}>
+              {r.kind === 'income' ? '+' : '-'}{formatMoney(r.amount, currency)}
+            </span>
+          </li>
+        ))}
+      </ul>
+
+      <ResultSummary>
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-xs leading-tight">
+            <b>{selExp.length}</b> gastos · {formatMoney(total(selExp), currency)}<br />
+            <b>{selInc.length}</b> ingresos · {formatMoney(total(selInc), currency)}
+          </p>
+          <button className="btn bg-brand-500 text-white" disabled={busy || (!sel.length && !budgetItems.length)} onClick={doImport}>
+            {busy ? 'Importando…' : `Importar ${sel.length}`}
+          </button>
+        </div>
+      </ResultSummary>
+    </>
+  )
+}
+
+function StatementImport() {
+  const { categories } = useApp()
+  const [parsed, setParsed] = useState<{ rows: Row[]; bank: string; year: number; month: number; key: number } | null>(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function onFile(file: File | undefined) {
+    if (!file) return
+    setError(''); setParsed(null); setBusy(true)
     try {
-      const payload: ImportPayload = {
-        expenses: selExp.map((r) => ({ category_id: r.categoryId, amount: r.amount, date: r.date, description: r.description.slice(0, 140), payment_method: r.payment_method, import_ref: r.import_ref })),
-        incomes: selInc.map((r) => ({ amount: r.amount, date: r.date, description: r.description.slice(0, 140), import_ref: r.import_ref })),
-      }
-      const res = await api.importData(payload)
-      const skipped = res.expenses.skipped + res.incomes.skipped
-      toast(`Importados ${res.expenses.inserted} gastos y ${res.incomes.inserted} ingresos${skipped ? ` (${skipped} ya existían)` : ''}`)
-      refresh()
-      if (meta) setPeriod({ year: meta.year, month: meta.month })
-      nav('/movimientos')
+      const p = parseDaviviendaStatement(await readPdfItems(file))
+      const otros = findCategory(categories, 'Otros') ?? categories[0]
+      setParsed({
+        bank: p.bank, year: p.year, month: p.month, key: Date.now(),
+        rows: p.movements.map((m) => ({ ...m, selected: !m.ownTransfer, categoryId: (findCategory(categories, m.category) ?? otros).id })),
+      })
     } catch (err) {
-      setError((err as Error).message)
+      setError((err as Error).message || 'No pude leer el PDF')
     } finally {
       setBusy(false)
     }
@@ -163,60 +263,20 @@ function StatementImport() {
         <p className="text-sm text-ink-2">
           Sube el <b>PDF del extracto</b> de tu cuenta (por ahora: cuenta de ahorros Davivienda). Se lee en tu dispositivo, te mostramos
           cada movimiento con una categoría sugerida y tú eliges qué importar. Si lo importas dos veces, no se duplica.
+          ¿Tienes el extracto en Google Sheets o Excel? Usa la pestaña <b>Hoja de cálculo</b>.
         </p>
         <label className="btn-primary w-full cursor-pointer">
-          {busy && !rows ? 'Leyendo…' : 'Elegir PDF del extracto'}
+          {busy ? 'Leyendo…' : 'Elegir PDF del extracto'}
           <input type="file" accept="application/pdf,.pdf" className="sr-only" onChange={(e) => onFile(e.target.files?.[0])} data-testid="pdf-input" />
         </label>
         {error && <p role="alert" className="rounded-xl bg-bad/10 px-3 py-2 text-sm font-medium text-bad">{error}</p>}
       </section>
 
-      {rows && meta && (
-        <>
-          <section className="card p-4 text-sm">
-            <p className="font-bold">{meta.bank} · {monthLabel(meta.year, meta.month)}</p>
-            <p className="text-ink-2">{rows.length} movimientos encontrados. Las transferencias a tus propias cuentas vienen desmarcadas para no contarlas doble.</p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {([['all', 'Todos'], ['expense', 'Gastos'], ['income', 'Ingresos']] as const).map(([k, l]) => (
-                <button key={k} aria-pressed={filter === k} onClick={() => setFilter(k)}
-                  className={`chip ${filter === k ? 'border-brand-600 bg-brand-50 text-brand-700' : 'border-black/10 bg-white text-ink-2'}`}>{l}</button>
-              ))}
-              <button className="chip border-black/10 bg-white text-ink-2" onClick={() => setRows(rows.map((r) => ({ ...r, selected: filter === 'all' || r.kind === filter ? true : r.selected })))}>Marcar todos</button>
-              <button className="chip border-black/10 bg-white text-ink-2" onClick={() => setRows(rows.map((r) => ({ ...r, selected: filter === 'all' || r.kind === filter ? false : r.selected })))}>Desmarcar</button>
-            </div>
-          </section>
-
-          <ul className="card divide-y divide-black/5" aria-label="Movimientos del extracto" data-testid="statement-rows">
-            {rows.map((r, i) => (filter !== 'all' && r.kind !== filter) ? null : (
-              <li key={r.import_ref} className={`flex items-start gap-3 px-3 py-2.5 ${r.selected ? '' : 'opacity-50'}`}>
-                <input type="checkbox" className="mt-1 size-5 accent-brand-600" checked={r.selected} onChange={(e) => update(i, { selected: e.target.checked })}
-                  aria-label={`Importar ${r.description}`} />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{r.description}</p>
-                  <p className="text-xs text-ink-2">{formatDate(r.date)}{r.ownTransfer && ' · entre tus cuentas'}</p>
-                  {r.kind === 'expense' && (
-                    <div className="mt-1"><CategorySelect label={`Categoría de ${r.description}`} value={r.categoryId} categories={categories} onChange={(v) => update(i, { categoryId: v })} /></div>
-                  )}
-                </div>
-                <span className={`shrink-0 text-sm font-semibold tabular-nums ${r.kind === 'income' ? 'text-good' : ''}`}>
-                  {r.kind === 'income' ? '+' : '-'}{formatMoney(r.amount, currency)}
-                </span>
-              </li>
-            ))}
-          </ul>
-
-          <ResultSummary>
-            <div className="flex items-center justify-between gap-3">
-              <p className="text-xs leading-tight">
-                <b>{selExp.length}</b> gastos · {formatMoney(total(selExp), currency)}<br />
-                <b>{selInc.length}</b> ingresos · {formatMoney(total(selInc), currency)}
-              </p>
-              <button className="btn bg-brand-500 text-white" disabled={busy || !sel.length} onClick={doImport}>
-                {busy ? 'Importando…' : `Importar ${sel.length}`}
-              </button>
-            </div>
-          </ResultSummary>
-        </>
+      {parsed && (
+        <MovementsReview key={parsed.key} initialRows={parsed.rows} heading={<>
+          <p className="font-bold">{parsed.bank} · {monthLabel(parsed.year, parsed.month)}</p>
+          <p className="text-ink-2">{parsed.rows.length} movimientos encontrados. Las transferencias a tus propias cuentas vienen desmarcadas para no contarlas doble.</p>
+        </>} />
       )}
     </div>
   )
@@ -240,12 +300,23 @@ function SheetImport() {
   const [rows, setRows] = useState<SheetRow[]>([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [movs, setMovs] = useState<{ rows: Row[]; key: number } | null>(null)
 
   const analysis: SheetAnalysis | null = useMemo(() => (book ? analyzeSheet(book[sheetIdx].rows) : null), [book, sheetIdx])
+  const layouts = useMemo(() => book?.map((s) => detectMovementsSheet(s.rows)) ?? [], [book])
+  // Hoja de presupuesto que acompaña a una hoja de movimientos (otra pestaña con Categoría · Descripción · montos)
+  const budgetSource = useMemo((): BudgetSource | undefined => {
+    if (!book) return undefined
+    const cands = book.map((s, i) => ({ s, i, a: layouts[i] ? null : analyzeSheet(s.rows) })).filter((c) => c.a && c.a.defaultColumn !== null)
+    const pick = cands.find((c) => /presupuesto|plan|hoja ?1/i.test(c.s.name)) ?? cands[0]
+    if (!pick) return undefined
+    const items = extractItems(pick.s.rows, pick.a!, pick.a!.defaultColumn!)
+    return items.length ? { sheetName: pick.s.name, items } : undefined
+  }, [book, layouts])
 
   function load(sheets: WorkbookSheet[]) {
-    const usable = sheets.map((s, i) => ({ i, a: analyzeSheet(s.rows), name: s.name }))
-    const pick = usable.find((u) => u.a && /gasto/i.test(u.name)) ?? usable.find((u) => u.a)
+    const usable = sheets.map((s, i) => ({ i, m: detectMovementsSheet(s.rows), a: analyzeSheet(s.rows), name: s.name }))
+    const pick = usable.find((u) => u.m) ?? usable.find((u) => u.a && /gasto/i.test(u.name)) ?? usable.find((u) => u.a)
     if (!pick) throw new Error('No encontré una tabla con montos en el archivo')
     setBook(sheets)
     selectSheet(sheets, pick.i)
@@ -253,10 +324,26 @@ function SheetImport() {
 
   function selectSheet(sheets: WorkbookSheet[], i: number) {
     setSheetIdx(i)
+    const layout = detectMovementsSheet(sheets[i].rows)
+    if (layout) {
+      const otros = findCategory(categories, 'Otros') ?? categories[0]
+      const parsed = parseMovementsSheet(sheets[i].rows, layout)
+      if (!parsed.length) throw new Error('La hoja de movimientos no tiene filas con fecha y valor')
+      setMovs({
+        key: Date.now(),
+        rows: parsed.map((m) => {
+          const cat = defaultSheetCategory(categories, m.category, m.description)
+          return { ...m, selected: !m.needsReview, categoryId: m.categorySource === 'auto' && cat.startsWith('new:') ? otros.id : cat }
+        }),
+      })
+      setRows([])
+      return
+    }
+    setMovs(null)
     const a = analyzeSheet(sheets[i].rows)
     const col = a?.defaultColumn ?? null
     setColumn(col)
-    setMode(/ingreso/i.test(sheets[i].name) ? 'incomes' : 'both')
+    setMode(/ingreso/i.test(sheets[i].name) ? 'incomes' : sheets.some((s) => detectMovementsSheet(s.rows)) ? 'budgets' : 'both')
     buildRows(sheets[i], a, col)
   }
 
@@ -310,8 +397,9 @@ function SheetImport() {
     <div className="space-y-3">
       <section className="card space-y-3 p-4">
         <p className="text-sm text-ink-2">
-          Usa tu hoja de planificación (columnas <i>Categoría · Descripción · meses</i>). Por defecto tomamos la <b>última columna con datos</b>.
-          Cada fila se guarda como <b>gasto del mes</b> y la suma por categoría como <b>presupuesto del mes</b> (puedes cambiarlo abajo).
+          Sirven dos formatos: <b>movimientos</b> (<i>Fecha · Movimiento · Valor · Categoría · Descripción</i>, los valores negativos son gastos)
+          o <b>planificación</b> (<i>Categoría · Descripción · meses</i>, tomamos la última columna con datos).
+          Si tu archivo tiene ambas pestañas, importamos los movimientos y, si quieres, el presupuesto en el mismo paso.
         </p>
         <details className="text-xs text-ink-2">
           <summary className="cursor-pointer font-semibold">¿El enlace no abre?</summary>
@@ -324,7 +412,7 @@ function SheetImport() {
           <button className="btn-primary shrink-0" disabled={busy || !url.trim()} onClick={fromUrl}>Abrir</button>
         </div>
         <label className="btn-ghost w-full cursor-pointer">
-          {busy && !book ? 'Leyendo…' : 'O sube el archivo (.xlsx, .csv)'}
+          {busy ? 'Leyendo…' : 'O sube el archivo (.xlsx, .csv)'}
           <input type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" className="sr-only"
             onChange={(e) => fromFile(e.target.files?.[0])} data-testid="sheet-input" />
         </label>
@@ -334,10 +422,11 @@ function SheetImport() {
       {book && (
         <section className="card grid gap-3 p-4 sm:grid-cols-2">
           <label className="text-xs text-ink-2">Hoja
-            <select className="input mt-1" value={sheetIdx} onChange={(e) => selectSheet(book, Number(e.target.value))}>
-              {book.map((s, i) => <option key={i} value={i} disabled={!analyzeSheet(s.rows)}>{s.name}</option>)}
+            <select className="input mt-1" value={sheetIdx} onChange={(e) => { try { selectSheet(book, Number(e.target.value)) } catch (err) { setError((err as Error).message) } }}>
+              {book.map((s, i) => <option key={i} value={i} disabled={!layouts[i] && !analyzeSheet(s.rows)}>{s.name}{layouts[i] ? ' (movimientos)' : ''}</option>)}
             </select>
           </label>
+          {!movs && <>
           <label className="text-xs text-ink-2">Columna (mes)
             <select className="input mt-1" value={column ?? ''} onChange={(e) => { const c = Number(e.target.value); setColumn(c); buildRows(book[sheetIdx], analysis, c) }}>
               {analysis?.columns.map((c) => (
@@ -356,10 +445,18 @@ function SheetImport() {
           <label className="text-xs text-ink-2">Mes de destino
             <input type="month" className="input mt-1" value={target} onChange={(e) => e.target.value && setTarget(e.target.value)} />
           </label>
+          </>}
         </section>
       )}
 
-      {book && groups.length === 0 && <p className="card p-6 text-center text-sm text-ink-2">Esa columna no tiene montos.</p>}
+      {movs && (
+        <MovementsReview key={movs.key} initialRows={movs.rows} budget={budgetSource} heading={<>
+          <p className="font-bold">{book![sheetIdx].name} · {movs.rows.length} movimientos</p>
+          <p className="text-ink-2">Los valores negativos son gastos y los positivos ingresos. Usamos la categoría de tu hoja; las filas "Por clasificar" se categorizan con lo que ya clasificaste o por el comercio.</p>
+        </>} />
+      )}
+
+      {book && !movs && groups.length === 0 && <p className="card p-6 text-center text-sm text-ink-2">Esa columna no tiene montos.</p>}
 
       {groups.map(([group, idxs]) => (
         <section key={group} className="card" aria-label={group}>
@@ -390,7 +487,7 @@ function SheetImport() {
         </section>
       ))}
 
-      {selected.length > 0 && (
+      {!movs && selected.length > 0 && (
         <ResultSummary>
           <div className="flex items-center justify-between gap-3">
             <p className="text-xs leading-tight"><b>{selected.length}</b> filas · {formatMoney(total, currency)}<br />→ {monthLabel(ty, tm)}</p>
