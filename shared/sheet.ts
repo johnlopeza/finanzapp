@@ -103,10 +103,10 @@ const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').t
  * `categoryOf` devuelve el id de categoría de cada fila (no se usa para ingresos).
  */
 export function buildSheetPayload(
-  rows: SheetItem[], mode: SheetMode, target: string, categoryOf: (r: SheetItem) => string,
+  rows: SheetItem[], mode: SheetMode, target: string, categoryOf: (r: SheetItem) => string, expenseDate?: string,
 ): SheetPayload {
   const [year, month] = target.split('-').map(Number)
-  const date = `${target}-01`
+  const date = expenseDate ?? `${target}-01`
   // Filas repetidas (mismo grupo y descripción) reciben un sufijo :2, :3… para no descartarse como duplicadas
   const seen = new Map<string, number>()
   const refs = new Map<SheetItem, string>()

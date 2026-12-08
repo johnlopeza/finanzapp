@@ -48,3 +48,17 @@ export function parseAmount(input: string): number {
   if (parts.length > 2 || (parts.length === 2 && parts[1].length === 3)) return Number(parts.join(''))
   return Number(clean)
 }
+
+const SHORT_MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
+const isCalendarMonth = (from: string, to: string) =>
+  from.slice(8) === '01' && from.slice(0, 7) === to.slice(0, 7) && new Date(Date.UTC(Number(to.slice(0, 4)), Number(to.slice(5, 7)), 0)).getUTCDate() === Number(to.slice(8))
+/** "Diciembre 2026" si es el mes calendario; si no, "25 nov – 24 dic". */
+export function periodLabel(p: { year: number; month: number; from: string; to: string }): string {
+  if (isCalendarMonth(p.from, p.to)) return monthLabel(p.year, p.month)
+  const d = (iso: string) => `${Number(iso.slice(8))} ${SHORT_MONTHS[Number(iso.slice(5, 7)) - 1]}`
+  return `${d(p.from)} – ${d(p.to)}${p.from.slice(0, 4) !== p.to.slice(0, 4) ? ` ${p.to.slice(0, 4)}` : ''}`
+}
+/** "diciembre" o "el periodo 25 nov – 24 dic" para textos. */
+export function periodName(p: { year: number; month: number; from: string; to: string }): string {
+  return isCalendarMonth(p.from, p.to) ? monthName(p.month) : periodLabel(p)
+}

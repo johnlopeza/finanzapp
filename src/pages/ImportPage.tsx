@@ -8,7 +8,8 @@ import { analyzeSheet, buildSheetPayload, extractItems, type SheetAnalysis, type
 import { detectMovementsSheet, parseMovementsSheet, type SheetMovement } from '../../shared/movements'
 import { useApp } from '../context/AppContext'
 import { api, ApiError, type ImportPayload } from '../lib/api'
-import { formatDate, formatMoney, monthLabel } from '../lib/format'
+import { formatDate, formatMoney, monthLabel, periodLabel, todayISO } from '../lib/format'
+import { inRange, periodContaining } from '../../shared/finance'
 import { readPdfItems, readWorkbook, type WorkbookSheet } from '../lib/readers'
 import { Header } from '../components/Header'
 import { useToast } from '../components/Toast'
@@ -108,13 +109,27 @@ interface Row extends StatementMovement { selected: boolean; categoryId: CatValu
 /** Presupuesto opcional que acompaña a los movimientos (p. ej. la pestaña "Hoja 1" del mismo libro). */
 interface BudgetSource { sheetName: string; items: SheetItem[] }
 
-const monthOf = (rows: { date: string }[]) => {
-  const last = rows.map((r) => r.date).sort().pop()
-  return last ? last.slice(0, 7) : ''
+
+/** Desde / hasta del periodo. El presupuesto se guarda en el mes en que termina el periodo. */
+function RangeInputs({ value, onChange, idPrefix }: { value: { from: string; to: string }; onChange: (v: { from: string; to: string }) => void; idPrefix: string }) {
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      <label className="text-xs text-ink-2" htmlFor={`${idPrefix}-from`}>Desde
+        <input id={`${idPrefix}-from`} type="date" className="input mt-1 py-1" value={value.from}
+          onChange={(e) => e.target.value && onChange({ from: e.target.value, to: value.to < e.target.value ? e.target.value : value.to })} />
+      </label>
+      <label className="text-xs text-ink-2" htmlFor={`${idPrefix}-to`}>Hasta
+        <input id={`${idPrefix}-to`} type="date" className="input mt-1 py-1" value={value.to} min={value.from}
+          onChange={(e) => e.target.value && onChange({ ...value, to: e.target.value })} />
+      </label>
+    </div>
+  )
 }
 
+const rangeMonth = (r: { to: string }) => ({ year: Number(r.to.slice(0, 4)), month: Number(r.to.slice(5, 7)) })
+
 function MovementsReview({ initialRows, heading, budget }: { initialRows: Row[]; heading: ReactNode; budget?: BudgetSource }) {
-  const { categories, currency, refresh, setPeriod, reloadCategories } = useApp()
+  const { categories, currency, refresh, setRange, reloadCategories, user } = useApp()
   const toast = useToast()
   const nav = useNavigate()
   const [rows, setRows] = useState<Row[]>(initialRows)
@@ -122,7 +137,17 @@ function MovementsReview({ initialRows, heading, budget }: { initialRows: Row[];
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [withBudget, setWithBudget] = useState(!!budget)
-  const [budgetMonth, setBudgetMonth] = useState(monthOf(initialRows))
+  const [range, setRangeState] = useState(() => {
+    const last = initialRows.map((r) => r.date).sort().pop() ?? todayISO()
+    const p = periodContaining(last, user?.period_start_day ?? 1)
+    return { from: p.from, to: p.to }
+  })
+  const [onlyRange, setOnlyRange] = useState(false)
+  const budgetMonth = range.to.slice(0, 7)
+  const applyOnly = (on: boolean, r = range) => {
+    setOnlyRange(on)
+    if (on) setRows((rs) => rs.map((x) => ({ ...x, selected: inRange(x.date, r.from, r.to) && !x.needsReview })))
+  }
 
   const update = (i: number, patch: Partial<Row>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)))
   const sel = rows.filter((r) => r.selected)
@@ -152,8 +177,7 @@ function MovementsReview({ initialRows, heading, budget }: { initialRows: Row[];
       toast(`Importados ${res.expenses.inserted} gastos y ${res.incomes.inserted} ingresos${skipped ? ` (${skipped} ya existían)` : ''}` +
         (payload.budgets ? ` · presupuesto de ${monthLabel(Number(budgetMonth.slice(0, 4)), Number(budgetMonth.slice(5)))} (${res.budgets.saved} categorías)` : ''))
       refresh()
-      const m = monthOf(sel.length ? sel : initialRows)
-      if (m) setPeriod({ year: Number(m.slice(0, 4)), month: Number(m.slice(5)) })
+      setRange(range.from, range.to)
       nav('/movimientos')
     } catch (err) {
       setError((err as Error).message)
@@ -174,6 +198,14 @@ function MovementsReview({ initialRows, heading, budget }: { initialRows: Row[];
           <button className="chip border-black/10 bg-white text-ink-2" onClick={() => setRows(rows.map((r) => ({ ...r, selected: visible(r) ? true : r.selected })))}>Marcar todos</button>
           <button className="chip border-black/10 bg-white text-ink-2" onClick={() => setRows(rows.map((r) => ({ ...r, selected: visible(r) ? false : r.selected })))}>Desmarcar</button>
         </div>
+        <div className="mt-3 space-y-2 rounded-xl bg-black/[0.03] p-3">
+          <p className="text-xs font-semibold">Periodo (p. ej. del día de pago al día anterior del siguiente)</p>
+          <RangeInputs idPrefix="mov-range" value={range} onChange={(r) => { setRangeState(r); if (onlyRange) applyOnly(true, r) }} />
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" className="size-5 accent-brand-600" checked={onlyRange} onChange={(e) => applyOnly(e.target.checked)} />
+            Marcar solo los movimientos de este periodo ({rows.filter((r) => inRange(r.date, range.from, range.to)).length})
+          </label>
+        </div>
         {budget && (
           <div className="mt-3 space-y-2 rounded-xl bg-black/[0.03] p-3">
             <label className="flex items-center gap-2 font-medium">
@@ -181,9 +213,7 @@ function MovementsReview({ initialRows, heading, budget }: { initialRows: Row[];
               Guardar también el presupuesto de «{budget.sheetName}» ({budget.items.length} rubros · {formatMoney(total(budget.items as unknown as Row[]), currency)})
             </label>
             {withBudget && (
-              <label className="flex items-center gap-2 text-xs text-ink-2">Para el mes
-                <input type="month" aria-label="Mes del presupuesto" className="input w-auto py-1" value={budgetMonth} onChange={(e) => e.target.value && setBudgetMonth(e.target.value)} />
-              </label>
+              <p className="text-xs text-ink-2">Se guarda como presupuesto del periodo de arriba ({monthLabel(rangeMonth(range).year, rangeMonth(range).month)}).</p>
             )}
           </div>
         )}
@@ -288,7 +318,7 @@ type Mode = SheetMode
 interface SheetRow extends SheetItem { selected: boolean; cat: CatValue }
 
 function SheetImport() {
-  const { categories, currency, period, refresh, setPeriod, reloadCategories } = useApp()
+  const { categories, currency, period, refresh, setRange, reloadCategories } = useApp()
   const toast = useToast()
   const nav = useNavigate()
   const [url, setUrl] = useState('')
@@ -296,7 +326,8 @@ function SheetImport() {
   const [sheetIdx, setSheetIdx] = useState(0)
   const [column, setColumn] = useState<number | null>(null)
   const [mode, setMode] = useState<Mode>('both')
-  const [target, setTarget] = useState(`${period.year}-${String(period.month).padStart(2, '0')}`)
+  const [range, setRangeState] = useState({ from: period.from, to: period.to })
+  const target = range.to.slice(0, 7)
   const [rows, setRows] = useState<SheetRow[]>([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -380,7 +411,7 @@ function SheetImport() {
     setBusy(true); setError('')
     try {
       const resolve = mode === 'incomes' ? (v: string) => v : await ensureCategories(selected.map((r) => r.cat), categories, reloadCategories)
-      const payload: ImportPayload = buildSheetPayload(selected, mode, target, (r) => resolve((r as SheetRow).cat))
+      const payload: ImportPayload = buildSheetPayload(selected, mode, target, (r) => resolve((r as SheetRow).cat), range.from)
       const res = await api.importData(payload)
       const dup = res.expenses.skipped ? ` (${res.expenses.skipped} ya existían)` : ''
       toast(mode === 'both' ? `Importados ${res.expenses.inserted} gastos${dup} y presupuesto de ${monthLabel(ty, tm)} (${res.budgets.saved} categorías)`
@@ -388,7 +419,7 @@ function SheetImport() {
         : mode === 'expenses' ? `Importados ${res.expenses.inserted} gastos${res.expenses.skipped ? ` (${res.expenses.skipped} ya existían)` : ''}`
         : `Importados ${res.incomes.inserted} ingresos${res.incomes.skipped ? ` (${res.incomes.skipped} ya existían)` : ''}`)
       refresh()
-      setPeriod({ year: ty, month: tm })
+      setRange(range.from, range.to)
       nav(mode === 'budgets' ? '/presupuestos' : '/')
     } catch (err) { setError((err as Error).message) } finally { setBusy(false) }
   }
@@ -442,9 +473,9 @@ function SheetImport() {
               <option value="incomes">Ingresos del mes</option>
             </select>
           </label>
-          <label className="text-xs text-ink-2">Mes de destino
-            <input type="month" className="input mt-1" value={target} onChange={(e) => e.target.value && setTarget(e.target.value)} />
-          </label>
+          <div className="text-xs text-ink-2">Periodo
+            <div className="mt-1"><RangeInputs idPrefix="plan-range" value={range} onChange={setRangeState} /></div>
+          </div>
           </>}
         </section>
       )}
@@ -490,7 +521,7 @@ function SheetImport() {
       {!movs && selected.length > 0 && (
         <ResultSummary>
           <div className="flex items-center justify-between gap-3">
-            <p className="text-xs leading-tight"><b>{selected.length}</b> filas · {formatMoney(total, currency)}<br />→ {monthLabel(ty, tm)}</p>
+            <p className="text-xs leading-tight"><b>{selected.length}</b> filas · {formatMoney(total, currency)}<br />→ {periodLabel({ year: ty, month: tm, ...range })}</p>
             <button className="btn bg-brand-500 text-white" disabled={busy} onClick={doImport}>{busy ? 'Importando…' : 'Importar'}</button>
           </div>
         </ResultSummary>

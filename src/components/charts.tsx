@@ -44,7 +44,7 @@ export function DailyBars({ data, currency }: { data: { day: number; amount: num
   return (
     <div className="relative">
       <div className="mb-1 h-5 text-xs text-ink-2" aria-live="polite">
-        {h ? <><span className="font-semibold text-ink">Día {h.day}:</span> {formatMoney(h.amount, currency)}</> : `Máximo diario: ${formatMoney(max === 1 && !data.some((d) => d.amount) ? 0 : max, currency)}`}
+        {h ? <><span className="font-semibold text-ink">{`Día ${h.day}`}:</span> {formatMoney(h.amount, currency)}</> : `Máximo diario: ${formatMoney(max === 1 && !data.some((d) => d.amount) ? 0 : max, currency)}`}
       </div>
       <svg viewBox={`0 0 ${W} ${H + 16}`} className="w-full" role="img" aria-label="Gasto por día del mes" onMouseLeave={() => setHover(null)}>
         <line x1={0} x2={W} y1={H} y2={H} stroke="currentColor" className="text-black/10" />
@@ -52,7 +52,7 @@ export function DailyBars({ data, currency }: { data: { day: number; amount: num
           const bh = d.amount > 0 ? Math.max(3, (d.amount / max) * (H - 4)) : 0
           const x = i * (bw + gap)
           return (
-            <g key={d.day} onMouseEnter={() => setHover(i)} onTouchStart={() => setHover(i)} onClick={() => setHover(i)}>
+            <g key={i} onMouseEnter={() => setHover(i)} onTouchStart={() => setHover(i)} onClick={() => setHover(i)}>
               <rect x={x - gap / 2} y={0} width={bw + gap} height={H} fill="transparent" />
               {bh > 0 && <rect x={x} y={H - bh} width={bw} height={bh} rx={Math.min(3, bw / 2)} className={hover === i ? 'fill-brand-700' : 'fill-brand-500'} />}
               {(d.day === 1 || d.day % 5 === 0) && (

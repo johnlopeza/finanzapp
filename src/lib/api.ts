@@ -83,7 +83,7 @@ export const api = {
     request<{ token: string; user: User }>('POST', '/auth/register', b),
   login: (b: { email: string; password: string }) => request<{ token: string; user: User }>('POST', '/auth/login', b),
   me: () => request<User>('GET', '/me'),
-  updateMe: (b: Partial<Pick<User, 'name' | 'currency' | 'monthly_savings_goal'>>) => request<User>('PATCH', '/me', b),
+  updateMe: (b: Partial<Pick<User, 'name' | 'currency' | 'monthly_savings_goal' | 'period_start_day'>>) => request<User>('PATCH', '/me', b),
 
   categories: () => request<Category[]>('GET', '/categories'),
   createCategory: (b: Omit<Category, 'id'>) => request<Category>('POST', '/categories', b),
@@ -106,7 +106,8 @@ export const api = {
   copyBudgets: (b: { from_year: number; from_month: number; to_year: number; to_month: number }) =>
     request<{ copied: number }>('POST', '/budgets/copy', b),
 
-  summary: (year: number, month: number) => request<MonthSummary>('GET', `/summary${qs({ year, month })}`),
+  summary: (year: number, month: number, range?: { from: string; to: string }) =>
+    request<MonthSummary>('GET', `/summary${qs({ year, month, ...(range ?? {}) })}`),
 
   importData: (b: ImportPayload) => request<ImportResult>('POST', '/import', b),
   reset: (resetCategories: boolean) =>

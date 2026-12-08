@@ -3,7 +3,7 @@ import type { CategorySummary } from '../../shared/types'
 import { shiftMonth } from '../../shared/finance'
 import { useApp, useAsync } from '../context/AppContext'
 import { api } from '../lib/api'
-import { formatMoney, monthName, parseAmount, pct } from '../lib/format'
+import { formatMoney, monthName, parseAmount, pct, periodName } from '../lib/format'
 import { Header } from '../components/Header'
 import { ProgressBar, StatusBadge } from '../components/StatusBadge'
 import { Sheet } from '../components/Sheet'
@@ -14,7 +14,7 @@ import { useToast } from '../components/Toast'
 export function BudgetsPage() {
   const { currency, period, refresh } = useApp()
   const toast = useToast()
-  const { data: s, error, loading } = useAsync(() => api.summary(period.year, period.month), [period.year, period.month])
+  const { data: s, error, loading } = useAsync(() => api.summary(period.year, period.month, period), [period.year, period.month, period.from, period.to])
   const { data: budgets } = useAsync(() => api.budgets(period.year, period.month), [period.year, period.month])
   const [editing, setEditing] = useState<CategorySummary | null>(null)
   const cur = currency
@@ -37,7 +37,7 @@ export function BudgetsPage() {
         {loading && !s ? <Loading /> : s && (
           <>
             <section className="card p-4" aria-label="Total del presupuesto">
-              <h2 className="font-bold">Presupuesto de {monthName(s.month)}</h2>
+              <h2 className="font-bold">Presupuesto de {periodName(period)}</h2>
               <p className="text-sm tabular-nums text-ink-2">{formatMoney(s.budgetTotal - s.budgetRemaining, cur)} gastados de {formatMoney(s.budgetTotal, cur)}</p>
               {s.budgetTotal > 0 ? (
                 <>
@@ -51,7 +51,7 @@ export function BudgetsPage() {
               ) : (
                 <p className="mt-2 text-sm text-ink-2">Aún no defines límites para este mes. Toca una categoría para asignarle uno.</p>
               )}
-              <button className="btn-ghost mt-3 w-full text-sm" onClick={copyPrevious}>⧉ Copiar presupuesto del mes anterior</button>
+              <button className="btn-ghost mt-3 w-full text-sm" onClick={copyPrevious}>⧉ Copiar presupuesto del periodo anterior</button>
             </section>
 
             <ul className="flex flex-wrap gap-x-4 gap-y-2 px-1 text-xs text-ink-2" aria-label="Leyenda del semáforo">

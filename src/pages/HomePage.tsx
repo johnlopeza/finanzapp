@@ -1,8 +1,8 @@
 import { Link } from 'react-router-dom'
-import { projectMonthEnd } from '../../shared/finance'
+import { projectPeriodEnd } from '../../shared/finance'
 import { useApp, useAsync } from '../context/AppContext'
 import { api } from '../lib/api'
-import { formatMoney, monthName } from '../lib/format'
+import { formatMoney, periodName, todayISO } from '../lib/format'
 import { Header } from '../components/Header'
 import { ExpenseRow } from '../components/ExpenseRow'
 import { ProgressBar, StatusBadge } from '../components/StatusBadge'
@@ -10,7 +10,7 @@ import { Loading, ErrorBox } from '../components/States'
 
 export function HomePage() {
   const { user, ledger, currency, period, categoryById, openQuickAdd } = useApp()
-  const { data: s, error, loading } = useAsync(() => api.summary(period.year, period.month), [period.year, period.month])
+  const { data: s, error, loading } = useAsync(() => api.summary(period.year, period.month, period), [period.year, period.month, period.from, period.to])
   const cur = currency
   const title = ledger ? `Finanzas de ${ledger.name.split(' ')[0]}` : `Hola, ${user!.name.split(' ')[0]} 👋`
 
@@ -19,7 +19,7 @@ export function HomePage() {
   if (!s) return null
 
   const fixed = s.byCategory.filter((c) => c.category.type === 'fijo').reduce((a, c) => a + c.spent, 0)
-  const projected = projectMonthEnd(s.spent, s.year, s.month, new Date(), fixed)
+  const projected = projectPeriodEnd(s.spent, s.from, s.to, todayISO(), fixed)
   const alerts = s.byCategory.filter((c) => c.status === 'over' || c.status === 'warning')
 
   return (
@@ -29,7 +29,7 @@ export function HomePage() {
         {/* Resumen del mes */}
         <section className="card overflow-hidden" aria-label="Resumen del mes">
           <div className="bg-gradient-to-br from-brand-600 to-brand-700 p-5 text-white">
-            <p className="text-sm opacity-90">Gastado en {monthName(s.month)}</p>
+            <p className="text-sm opacity-90">Gastado en {periodName(period)}</p>
             <p className="text-4xl font-extrabold tabular-nums" data-testid="spent-total">{formatMoney(s.spent, cur)}</p>
             {projected > s.spent && <p className="mt-1 text-xs opacity-90">A este ritmo cerrarás el mes en {formatMoney(projected, cur)}</p>}
           </div>
@@ -63,7 +63,7 @@ export function HomePage() {
             <>
               <ProgressBar value={s.savingsProgress} status={s.savingsProgress >= 1 ? 'ok' : s.savings < 0 ? 'over' : 'warning'} label="Progreso de la meta de ahorro" />
               <p className="mt-2 text-sm text-ink-2">
-                {s.income === 0 ? 'Registra tus ingresos del mes para calcular tu ahorro.'
+                {s.income === 0 ? 'Registra tus ingresos del periodo para calcular tu ahorro.'
                   : s.savingsProgress >= 1 ? '¡Meta cumplida! Sigue así. 🎉'
                   : s.savings < 0 ? `Estás gastando ${formatMoney(-s.savings, cur)} más de lo que ingresas.`
                   : `Te faltan ${formatMoney(s.savingsGoal - s.savings, cur)} para tu meta (${Math.round(s.savingsProgress * 100)} %).`}

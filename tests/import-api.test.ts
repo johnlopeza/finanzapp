@@ -131,6 +131,25 @@ describe('importación', () => {
     expect(seen[1]).toContain('drive.usercontent.google.com/download?id=1zAbCdEfGhIjKlMnOp')
   })
 
+  it('periodo personalizado: día de inicio en el perfil y resumen por rango', async () => {
+    const u = await register('periodo@test.com', 'P')
+    expect((await call('GET', '/me', { token: u.token })).data.period_start_day).toBe(1)
+    expect((await call('PATCH', '/me', { token: u.token, body: { period_start_day: 25 } })).data.period_start_day).toBe(25)
+    expect((await call('PATCH', '/me', { token: u.token, body: { period_start_day: 31 } })).status).toBe(400)
+    const cat = (await call('GET', '/categories', { token: u.token })).data[0]
+    for (const [date, amount] of [['2026-11-24', 1], ['2026-11-25', 10], ['2026-12-24', 20], ['2026-12-25', 100]] as const) {
+      await call('POST', '/expenses', { token: u.token, body: { category_id: cat.id, amount, date } })
+    }
+    await call('PUT', '/budgets', { token: u.token, body: { category_id: cat.id, year: 2026, month: 12, limit_amount: 40 } })
+    const s = (await call('GET', '/summary?year=2026&month=12&from=2026-11-25&to=2026-12-24', { token: u.token })).data
+    expect(s).toMatchObject({ from: '2026-11-25', to: '2026-12-24', spent: 30, budgetTotal: 40 })
+    const cal = (await call('GET', '/summary?year=2026&month=12', { token: u.token })).data
+    expect(cal).toMatchObject({ from: '2026-12-01', to: '2026-12-31', spent: 120 })
+    expect((await call('GET', '/summary?year=2026&month=12&from=2026-12-10', { token: u.token })).status).toBe(400)
+    expect((await call('GET', '/summary?year=2026&month=12&from=2026-12-10&to=2026-12-01', { token: u.token })).status).toBe(400)
+    expect((await call('GET', '/summary?year=2026&month=12&from=2026-01-01&to=2026-12-01', { token: u.token })).status).toBe(400)
+  })
+
   it('descarga de Sheet exige un enlace de Google', async () => {
     const u = await register('sheet@test.com', 'S')
     const r = await call('GET', `/import/sheet?url=${encodeURIComponent('https://example.com/x')}`, { token: u.token })

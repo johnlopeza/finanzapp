@@ -1,10 +1,9 @@
-import { shiftMonth } from '../../shared/finance'
+import { shiftMonth, shiftRange } from '../../shared/finance'
 import type { MonthSummary } from '../../shared/types'
 import { PAYMENT_METHODS } from '../../shared/types'
 import { useApp, useAsync } from '../context/AppContext'
 import { api } from '../lib/api'
-import { formatMoney, monthName, monthLabel } from '../lib/format'
-import { monthRange } from '../../shared/finance'
+import { formatMoney, monthLabel, periodLabel, periodName } from '../lib/format'
 import { Header } from '../components/Header'
 import { CategoryBars, DailyBars, MonthlyTrend } from '../components/charts'
 import { ErrorBox, Loading } from '../components/States'
@@ -15,11 +14,10 @@ export function AnalyticsPage() {
   const cur = currency
   const { data, error, loading } = useAsync(async () => {
     const months = Array.from({ length: 6 }, (_, i) => shiftMonth(period.year, period.month, i - 5))
-    const summaries = await Promise.all(months.map((m) => api.summary(m.year, m.month)))
-    const r = monthRange(period.year, period.month)
-    const expenses = await api.expenses({ from: r.from, to: r.to })
+    const summaries = await Promise.all(months.map((m, i) => api.summary(m.year, m.month, shiftRange(period.from, period.to, i - 5))))
+    const expenses = await api.expenses({ from: period.from, to: period.to })
     return { summaries, expenses }
-  }, [period.year, period.month])
+  }, [period.year, period.month, period.from, period.to])
 
   if (error) return <><Header title="Análisis" /><ErrorBox message={error} /></>
   if (loading && !data) return <><Header title="Análisis" /><Loading /></>
@@ -45,10 +43,10 @@ export function AnalyticsPage() {
       <Header title="Análisis" />
       <div className="mx-auto grid max-w-3xl gap-4 px-4 py-4 md:grid-cols-2">
         <section className="card p-4 md:col-span-2">
-          <h2 className="font-bold">Resumen de {monthName(s.month)}</h2>
+          <h2 className="font-bold">Resumen de {periodName(period)}</h2>
           <dl className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
             <Stat label="Total gastado" value={formatMoney(s.spent, cur)} />
-            <Stat label="vs. mes anterior" value={delta === null ? '—' : `${delta > 0 ? '▲' : '▼'} ${Math.abs(Math.round(delta * 100))} %`}
+            <Stat label="vs. periodo anterior" value={delta === null ? '—' : `${delta > 0 ? '▲' : '▼'} ${Math.abs(Math.round(delta * 100))} %`}
               tone={delta === null ? undefined : delta > 0 ? 'text-bad' : 'text-good'} />
             <Stat label="Gastos fijos" value={formatMoney(fixed, cur)} />
             <Stat label="Gastos variables" value={formatMoney(variable, cur)} />
@@ -67,7 +65,7 @@ export function AnalyticsPage() {
 
         <section className="card p-4" aria-label="Tendencia">
           <h2 className="mb-2 font-bold">Últimos 6 meses</h2>
-          <MonthlyTrend currency={cur} data={data.summaries.map((m) => ({ label: monthLabel(m.year, m.month), spent: m.spent, income: m.income }))} />
+          <MonthlyTrend currency={cur} data={data.summaries.map((m) => ({ label: period.custom ? periodLabel(m) : monthLabel(m.year, m.month), spent: m.spent, income: m.income }))} />
         </section>
 
         <section className="card p-4 md:col-span-2" aria-label="Posibles fugas de dinero">

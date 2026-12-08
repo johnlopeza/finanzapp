@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 
 /** Hoja inferior (bottom sheet) en móvil; diálogo centrado en escritorio. */
 export function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
@@ -10,7 +11,8 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
     return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = '' }
   }, [open, onClose])
   if (!open) return null
-  return (
+  // Portal al <body>: así no queda atrapada dentro de un contenedor con backdrop-blur (p. ej. el encabezado)
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label={title}>
       <button aria-label="Cerrar" className="absolute inset-0 bg-black/40" onClick={onClose} />
       <div className="safe-bottom relative max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl bg-white p-5 shadow-xl sm:max-w-md sm:rounded-3xl">
@@ -21,6 +23,7 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

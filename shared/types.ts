@@ -17,6 +17,8 @@ export interface User {
   name: string
   currency: string
   monthly_savings_goal: number
+  /** Día en que empieza cada periodo (1 = mes calendario) */
+  period_start_day: number
   created_at: string
 }
 
@@ -88,6 +90,8 @@ export interface CategorySummary {
 export interface MonthSummary {
   year: number
   month: number
+  from: string
+  to: string
   income: number
   spent: number
   budgetTotal: number
@@ -96,6 +100,6 @@ export interface MonthSummary {
   savingsGoal: number
   savingsProgress: number // 0..1
   byCategory: CategorySummary[]
-  daily: { day: number; amount: number }[]
+  daily: { day: number; date: string; amount: number }[]
   recent: Expense[]
 }

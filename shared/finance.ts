@@ -55,6 +55,52 @@ export function shiftMonth(year: number, month: number, delta: number): { year: 
   return { year: Math.floor(idx / 12), month: (idx % 12) + 1 }
 }
 
+/* ---------------------------------------------------------------- periodos */
+// Un periodo es un rango de fechas [from, to]. Por defecto es el mes calendario, pero el usuario puede usar
+// su ciclo de pago (p. ej. del 25 al 24). El presupuesto del periodo es el del mes en que termina (`to`).
+
+const pad = (n: number) => String(n).padStart(2, '0')
+const isoDate = (y: number, m: number, d: number) => `${y}-${pad(m)}-${pad(Math.min(d, daysInMonth(y, m)))}`
+
+export function addDays(date: string, days: number): string {
+  const t = new Date(`${date}T00:00:00Z`).getTime() + days * 86400000
+  return new Date(t).toISOString().slice(0, 10)
+}
+
+export function daysBetween(from: string, to: string): number {
+  return Math.round((new Date(`${to}T00:00:00Z`).getTime() - new Date(`${from}T00:00:00Z`).getTime()) / 86400000)
+}
+
+/** Periodo del mes (year, month) cuando el ciclo empieza el día `startDay` (1 = mes calendario). */
+export function periodRange(year: number, month: number, startDay = 1): { from: string; to: string } {
+  if (startDay <= 1) return monthRange(year, month)
+  const prev = shiftMonth(year, month, -1)
+  return { from: isoDate(prev.year, prev.month, startDay), to: isoDate(year, month, startDay - 1) }
+}
+
+/** Periodo (según el ciclo) que contiene la fecha dada. */
+export function periodContaining(date: string, startDay = 1): { year: number; month: number; from: string; to: string } {
+  const [y, m, d] = date.split('-').map(Number)
+  const ym = startDay > 1 && d >= startDay ? shiftMonth(y, m, 1) : { year: y, month: m }
+  return { ...ym, ...periodRange(ym.year, ym.month, startDay) }
+}
+
+/** Corre un rango `delta` meses conservando los días (ajustados al fin de mes). */
+export function shiftRange(from: string, to: string, delta: number): { from: string; to: string } {
+  const move = (date: string) => {
+    const [y, m, d] = date.split('-').map(Number)
+    const t = shiftMonth(y, m, delta)
+    // Si el día original era el último del mes, se mantiene "fin de mes"
+    const last = d === daysInMonth(y, m)
+    return isoDate(t.year, t.month, last ? 31 : d)
+  }
+  return { from: move(from), to: move(to) }
+}
+
+export function inRange(date: string, from: string, to: string): boolean {
+  return date >= from && date <= to
+}
+
 /**
  * Proyección del gasto al cierre del mes. Los gastos fijos (arriendo, servicios) se cuentan una sola vez;
  * solo los variables se extrapolan según el ritmo diario hasta `today`.
@@ -68,9 +114,21 @@ export function projectMonthEnd(spent: number, year: number, month: number, toda
   return round2(fixedSpent + (variable / elapsed) * total)
 }
 
+/** Proyección al cierre de un periodo cualquiera [from, to]. */
+export function projectPeriodEnd(spent: number, from: string, to: string, today: string, fixedSpent = 0): number {
+  if (today < from || today > to) return spent
+  const total = daysBetween(from, to) + 1
+  const elapsed = daysBetween(from, today) + 1
+  const variable = Math.max(0, spent - fixedSpent)
+  return round2(fixedSpent + (variable / elapsed) * total)
+}
+
 export function buildMonthSummary(input: {
   year: number
   month: number
+  /** Rango del periodo; por defecto el mes calendario */
+  from?: string
+  to?: string
   categories: Category[]
   expenses: Expense[]
   incomes: Income[]
@@ -79,8 +137,9 @@ export function buildMonthSummary(input: {
   recentCount?: number
 }): MonthSummary {
   const { year, month, categories, savingsGoal } = input
-  const expenses = input.expenses.filter((e) => inMonth(e.date, year, month))
-  const incomes = input.incomes.filter((i) => inMonth(i.date, year, month))
+  const { from, to } = input.from && input.to ? { from: input.from, to: input.to } : monthRange(year, month)
+  const expenses = input.expenses.filter((e) => inRange(e.date, from, to))
+  const incomes = input.incomes.filter((i) => inRange(i.date, from, to))
   const budgets = input.budgets.filter((b) => b.year === year && b.month === month)
 
   const spentByCat = new Map<string, number>()
@@ -109,11 +168,14 @@ export function buildMonthSummary(input: {
   const budgetedSpent = sum(byCategory.filter((c) => c.limit !== null).map((c) => c.spent))
   const savings = round2(income - spent)
 
-  const days = daysInMonth(year, month)
-  const daily = Array.from({ length: days }, (_, i) => ({ day: i + 1, amount: 0 }))
+  const days = daysBetween(from, to) + 1
+  const daily = Array.from({ length: days }, (_, i) => {
+    const date = addDays(from, i)
+    return { day: Number(date.slice(8, 10)), date, amount: 0 }
+  })
   for (const e of expenses) {
-    const d = Number(e.date.slice(8, 10))
-    daily[d - 1].amount = round2(daily[d - 1].amount + e.amount)
+    const i = daysBetween(from, e.date)
+    daily[i].amount = round2(daily[i].amount + e.amount)
   }
 
   const recent = [...expenses]
@@ -123,6 +185,8 @@ export function buildMonthSummary(input: {
   return {
     year,
     month,
+    from,
+    to,
     income,
     spent,
     budgetTotal,

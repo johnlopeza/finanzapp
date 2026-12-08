@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import { useMemo, useState } from 'react'
 import type { Expense } from '../../shared/types'
-import { monthRange, sum } from '../../shared/finance'
+import { sum } from '../../shared/finance'
 import { useApp, useAsync } from '../context/AppContext'
 import { api } from '../lib/api'
 import { formatDate, formatMoney } from '../lib/format'
@@ -16,7 +16,7 @@ import { useToast } from '../components/Toast'
 export function HistoryPage() {
   const { user, currency, period, categories, categoryById, refresh } = useApp()
   const toast = useToast()
-  const range = monthRange(period.year, period.month)
+  const range = { from: period.from, to: period.to }
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [categoryId, setCategoryId] = useState('')

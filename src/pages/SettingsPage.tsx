@@ -18,6 +18,7 @@ export function SettingsPage() {
   const toast = useToast()
   const [name, setName] = useState(user!.name)
   const [currency, setCurrency] = useState(user!.currency)
+  const [startDay, setStartDay] = useState(user!.period_start_day ?? 1)
   const [goal, setGoal] = useState(user!.monthly_savings_goal ? String(user!.monthly_savings_goal) : '')
   const [error, setError] = useState('')
   const [editing, setEditing] = useState<Category | 'new' | null>(null)
@@ -31,7 +32,7 @@ export function SettingsPage() {
           const g = goal ? parseAmount(goal) : 0
           if (!Number.isFinite(g) || g < 0) return setError('Meta de ahorro inválida')
           try {
-            setUser(await api.updateMe({ name, currency, monthly_savings_goal: g }))
+            setUser(await api.updateMe({ name, currency, monthly_savings_goal: g, period_start_day: startDay }))
             setError(''); refresh(); toast('Perfil actualizado')
           } catch (err) { setError((err as Error).message) }
         }}>
@@ -43,6 +44,14 @@ export function SettingsPage() {
               <select id="s-cur" className="input" value={currency} onChange={(e) => setCurrency(e.target.value)}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></div>
             <div><label className="label" htmlFor="s-goal">Meta de ahorro mensual</label>
               <input id="s-goal" className="input" inputMode="decimal" placeholder="0" value={goal} onChange={(e) => setGoal(e.target.value)} /></div>
+          </div>
+          <div><label className="label" htmlFor="s-start">Mis periodos empiezan el día</label>
+            <select id="s-start" className="input" value={startDay} onChange={(e) => setStartDay(Number(e.target.value))}>
+              {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
+                <option key={d} value={d}>{d === 1 ? '1 (mes calendario)' : `${d} (del ${d} al ${d - 1} del mes siguiente)`}</option>
+              ))}
+            </select>
+            <p className="mt-1 text-xs text-ink-2">Útil si te pagan, por ejemplo, el 25: verás del 25 al 24 y el presupuesto del mes en que termina.</p>
           </div>
           {error && <p role="alert" className="text-sm font-medium text-bad">{error}</p>}
           <button className="btn-primary w-full">Guardar perfil</button>

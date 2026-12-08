@@ -95,7 +95,7 @@ describe('buildMonthSummary', () => {
   })
   it('serie diaria con un punto por día', () => {
     expect(s.daily).toHaveLength(31)
-    expect(s.daily[4]).toEqual({ day: 5, amount: 350_000 })
+    expect(s.daily[4]).toEqual({ day: 5, date: '2026-12-05', amount: 350_000 })
   })
   it('últimos movimientos más recientes primero', () => {
     expect(s.recent).toHaveLength(4)

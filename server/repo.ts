@@ -20,7 +20,7 @@ const isoTs = (v: unknown) => (v instanceof Date ? v.toISOString() : String(v))
 
 const toUser = (r: any): User => ({
   id: r.id, email: r.email, name: r.name, currency: r.currency,
-  monthly_savings_goal: num(r.monthly_savings_goal), created_at: isoTs(r.created_at),
+  monthly_savings_goal: num(r.monthly_savings_goal), period_start_day: Number(r.period_start_day ?? 1), created_at: isoTs(r.created_at),
 })
 const toCategory = (r: any): Category => ({ id: r.id, name: r.name, icon: r.icon, color: r.color, type: r.type })
 const toExpense = (r: any): Expense => ({
@@ -71,11 +71,12 @@ export function createRepo(db: Queryable) {
       const { rows } = await db.query(`SELECT * FROM users WHERE id = $1`, [id])
       return rows[0] ? toUser(rows[0]) : null
     },
-    async updateUser(id: string, p: Partial<Pick<User, 'name' | 'currency' | 'monthly_savings_goal'>>): Promise<User | null> {
+    async updateUser(id: string, p: Partial<Pick<User, 'name' | 'currency' | 'monthly_savings_goal' | 'period_start_day'>>): Promise<User | null> {
       const { rows } = await db.query(
         `UPDATE users SET name = COALESCE($2, name), currency = COALESCE($3, currency),
-           monthly_savings_goal = COALESCE($4, monthly_savings_goal) WHERE id = $1 RETURNING *`,
-        [id, p.name ?? null, p.currency ?? null, p.monthly_savings_goal ?? null],
+           monthly_savings_goal = COALESCE($4, monthly_savings_goal),
+           period_start_day = COALESCE($5, period_start_day) WHERE id = $1 RETURNING *`,
+        [id, p.name ?? null, p.currency ?? null, p.monthly_savings_goal ?? null, p.period_start_day ?? null],
       )
       return rows[0] ? toUser(rows[0]) : null
     },

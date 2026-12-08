@@ -1,7 +1,7 @@
 // Router HTTP de la API REST (/api/*). Es independiente de Netlify para poder probarlo con Request/Response estándar.
 import type { Repo } from './repo'
 import { hashPassword, signToken, verifyPassword, verifyToken } from './auth'
-import { buildMonthSummary, monthRange } from '../shared/finance'
+import { buildMonthSummary, daysBetween, monthRange } from '../shared/finance'
 import type { CategoryType, PaymentMethod } from '../shared/types'
 
 export interface ApiDeps {
@@ -224,6 +224,7 @@ export function createApi(deps: ApiDeps) {
           name: str(b.name, 'nombre', { min: 1, max: 80, optional: true }),
           currency: oneOf(b.currency, CURRENCIES, 'moneda', true),
           monthly_savings_goal: money(b.monthly_savings_goal, 'meta de ahorro', { optional: true, allowZero: true }),
+          period_start_day: b.period_start_day === undefined || b.period_start_day === null ? undefined : int(String(b.period_start_day), 'día de inicio del periodo', 1, 28),
         })
         return json(user)
       }
@@ -454,7 +455,12 @@ export function createApi(deps: ApiDeps) {
     if (path === '/summary' && m === 'GET') {
       const year = int(q.get('year'), 'year', 2000, 2100)
       const month = int(q.get('month'), 'month', 1, 12)
-      const range = monthRange(year, month)
+      // Periodo personalizado (p. ej. del 25 al 24); el presupuesto es el de year/month
+      const from = date(q.get('from') ?? undefined, 'desde', true)
+      const to = date(q.get('to') ?? undefined, 'hasta', true)
+      if ((from && !to) || (!from && to)) throw new HttpError(400, 'Indica desde y hasta')
+      if (from && to && (from > to || daysBetween(from, to) > 92)) throw new HttpError(400, 'El periodo debe ir de una fecha a otra posterior, máximo 3 meses')
+      const range = from && to ? { from, to } : monthRange(year, month)
       const [user, categories, expenses, incomes, budgets] = await Promise.all([
         repo.getUser(ledgerId),
         repo.listCategories(ledgerId),
@@ -462,7 +468,7 @@ export function createApi(deps: ApiDeps) {
         repo.listIncomes(ledgerId, range),
         repo.listBudgets(ledgerId, year, month),
       ])
-      return json(buildMonthSummary({ year, month, categories, expenses, incomes, budgets, savingsGoal: user!.monthly_savings_goal }))
+      return json(buildMonthSummary({ year, month, ...range, categories, expenses, incomes, budgets, savingsGoal: user!.monthly_savings_goal }))
     }
 
     throw new HttpError(404, 'Ruta no encontrada')
